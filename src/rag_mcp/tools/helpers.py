@@ -13,15 +13,21 @@ def log_tool_call(
     result_count: int,
     outcome: str = "ok",
     error: str | None = None,
+    *,
+    duration_ms: float | None = None,
 ):
     """Log a tool invocation as one structured ``tool_call`` JSON line.
 
     Written to stderr and appended to the JSONL events file (see
     ``rag_mcp.observability``). ``outcome`` is ``"ok"`` (default) or
     ``"error"``; on error pass the text returned to the client as ``error``.
-    Positional signature unchanged so existing call sites are untouched.
+    ``duration_ms`` (monotonic, see ``ToolCall``) wins over ``start_time``
+    (legacy ``time.time()`` value). Positional signature unchanged so
+    existing call sites are untouched.
     """
-    observability.log_tool_call_event(tool_name, params, start_time, result_count, outcome, error)
+    observability.log_tool_call_event(
+        tool_name, params, start_time, result_count, outcome, error, duration_ms=duration_ms
+    )
 
 
 class ToolCall:
@@ -34,21 +40,36 @@ class ToolCall:
 
     Both return ``text`` unchanged, so the client sees exactly the same
     string as before and each invocation emits exactly one ``tool_call``.
+
+    The event's ``duration_ms`` is measured with ``time.perf_counter()``
+    (monotonic), so a wall-clock step cannot make it negative.
+    ``start_time`` stays a ``time.time()`` value for callers that read it
+    (``index_log_file`` prints its own total time from it).
     """
 
-    __slots__ = ("tool", "params", "start_time")
+    __slots__ = ("tool", "params", "start_time", "start_perf")
 
     def __init__(self, tool: str, params: dict[str, Any]):
         self.tool = tool
         self.params = params
         self.start_time = time.time()
+        self.start_perf = time.perf_counter()
+
+    def elapsed_ms(self) -> float:
+        """Milliseconds since construction, monotonic clock."""
+        return (time.perf_counter() - self.start_perf) * 1000
 
     def ok(self, result_count: int, text: str) -> str:
-        log_tool_call(self.tool, self.params, self.start_time, result_count)
+        log_tool_call(
+            self.tool, self.params, self.start_time, result_count, duration_ms=self.elapsed_ms()
+        )
         return text
 
     def error(self, text: str) -> str:
-        log_tool_call(self.tool, self.params, self.start_time, 0, outcome="error", error=text)
+        log_tool_call(
+            self.tool, self.params, self.start_time, 0,
+            outcome="error", error=text, duration_ms=self.elapsed_ms(),
+        )
         return text
 
 

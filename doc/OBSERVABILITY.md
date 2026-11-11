@@ -85,7 +85,7 @@ their own name: `get_metrics` (deliberately not logged, see below), and `search_
 |---|---|---|
 | `tool` | string | Tool name, e.g. `search_docs` |
 | `params` | object | The parameters the tool received, **as received** (before trimming or clamping — a `top_k` of `500` is logged as `500` even though the tool clamps it to 20). `query` is truncated to 100 characters (`"..."` appended). |
-| `duration_ms` | float | Wall-clock time from the tool's start to its return, one decimal |
+| `duration_ms` | float | Time from the tool's start to its return, one decimal. Measured with a monotonic clock, so a system clock change (NTP, manual, VM resume) cannot make it negative or inflate it; never below `0.0` |
 | `result_count` | int | Results / chunks / files the tool reported (meaning is tool-specific, e.g. hits for a search, chunks for `add_file`). Always `0` when `outcome` is `error`. Two tools under-report: `compare_projects` always reports `0` (its hits are in the two nested `search_docs` events), and an `index_log_file` run that is cancelled mid-file reports only the chunks of files that *completed* — the cancelled file's stored chunks appear in the result text but not in the count. |
 | `outcome` | string | `ok` — the tool returned an answer (possibly an empty one); `error` — the tool returned an error text to the client (invalid input, unknown project, ChromaDB call failed, …) |
 | `error` | string | **Only when `outcome` is `error`.** The exact text returned to the client, truncated to 500 characters (`"..."` appended). |
@@ -171,7 +171,7 @@ silent.
 | `records_checked` | int | Log chunks in the collection |
 | `records_missing` | int | Chunks that had no numeric epoch fields |
 | `records_updated` | int | Chunks that received them. `missing − updated` = legacy chunks whose timestamps don't parse; they stay "missing" on every run and are excluded from time-range queries. |
-| `duration_ms` | float | Wall-clock time of the whole backfill, one decimal |
+| `duration_ms` | float | Time of the whole backfill, one decimal, monotonic clock (never below `0.0`) |
 
 ```json
 {"ts":"2026-10-30T22:35:57.508Z","level":"INFO","event":"log_epoch_backfill","pid":2052,"message":"backfilled epoch timestamps on 3/3 legacy log chunks in rag_logs (3 checked) in 116ms","collection":"rag_logs","records_checked":3,"records_missing":3,"records_updated":3,"duration_ms":115.9}

@@ -224,7 +224,7 @@ def test_toolcall_helper_measures_duration_from_construction(capsys):
     from rag_mcp.tools.helpers import ToolCall
 
     call = ToolCall("list_projects", {})
-    call.start_time -= 0.050  # pretend the body took 50 ms
+    call.start_perf -= 0.050  # pretend the body took 50 ms (duration uses the monotonic start)
     call.error("Error: x")
     rec = _stderr_json_lines(capsys)[0]
     assert 50.0 <= rec["duration_ms"] < 5000.0

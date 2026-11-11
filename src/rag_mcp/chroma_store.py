@@ -153,7 +153,7 @@ class ChromaStore:
         """
         from rag_mcp.log.timestamps import TS_START_EPOCH_KEY, epoch_fields
 
-        start_time = time.time()
+        start_perf = time.perf_counter()  # monotonic: the event's duration_ms
         all_log = collection.get(where={"file_type": "log"}, include=[])
         all_ids = all_log["ids"] if all_log and all_log["ids"] else []
         if not all_ids:
@@ -199,7 +199,7 @@ class ChromaStore:
                 records_checked=len(all_ids),
                 records_missing=len(missing),
                 records_updated=updated,
-                start_time=start_time,
+                duration_ms=(time.perf_counter() - start_perf) * 1000,
             )
         return updated
 

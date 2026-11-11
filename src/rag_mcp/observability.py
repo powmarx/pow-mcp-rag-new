@@ -37,7 +37,7 @@ Event envelope (common to all event types):
 
     tool          tool name, e.g. "search_docs"
     params        the parameters the tool reported (query truncated to 100 chars)
-    duration_ms   wall-clock duration, one decimal
+    duration_ms   elapsed time, monotonic clock, one decimal, never negative
     result_count  number of results/chunks the tool reported (always 0 on error)
     outcome       "ok" | "error" — whether the tool returned a result or an error text
     error         only when outcome == "error": the text returned to the client,
@@ -60,7 +60,8 @@ only when at least one record was updated; a no-op check emits nothing):
     records_checked  log chunks in the collection
     records_missing  chunks that had no numeric epoch fields
     records_updated  chunks that received them (missing minus unparseable)
-    duration_ms      wall-clock duration of the whole backfill, one decimal
+    duration_ms      elapsed time of the whole backfill, monotonic clock,
+                     one decimal, never negative
 
 Counters
 --------
@@ -316,6 +317,22 @@ def _sanitize_params(params: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+def _elapsed_ms(start_time: float | None, duration_ms: float | None) -> float:
+    """Event duration in ms, one decimal, never negative (and never -0.0).
+
+    ``duration_ms`` is the preferred input: measured by the caller with
+    ``time.perf_counter()`` (monotonic). ``start_time`` is the legacy
+    ``time.time()`` start, kept for compatibility; a wall-clock step during
+    the call could make it negative, hence the clamp. NaN also becomes 0.0.
+    """
+    if duration_ms is None:
+        if start_time is None:
+            raise TypeError("either start_time or duration_ms is required")
+        duration_ms = (time.time() - start_time) * 1000
+    # max(0.0, x) returns 0.0 for NaN and for -0.0 (first argument wins ties).
+    return max(0.0, round(float(duration_ms), 1))
+
+
 def _format_params(params: dict[str, Any]) -> str:
     """Same rendering as the old free-text line: query first, then the rest."""
     rest = ", ".join(f"{k}={_safe_repr(v)}" for k, v in params.items() if k != "query")
@@ -336,15 +353,22 @@ def log_tool_call_event(
     result_count: int,
     outcome: str = "ok",
     error: str | None = None,
+    *,
+    duration_ms: float | None = None,
 ) -> dict[str, Any]:
-    """Emit one ``tool_call`` event. ``start_time`` is a ``time.time()`` value.
+    """Emit one ``tool_call`` event.
+
+    Pass ``duration_ms`` measured with ``time.perf_counter()`` (what
+    ``ToolCall`` does); it wins over ``start_time``. Without it, the duration
+    is derived from ``start_time`` (a ``time.time()`` value, legacy). Either
+    way it is clamped to >= 0.
 
     ``outcome`` is ``"ok"`` or ``"error"``; anything else falls back to ``"ok"``
     (emitting must never raise). On ``"error"`` the record carries
     ``result_count=0`` and ``error`` (the text returned to the client,
     truncated to ``MAX_ERROR_CHARS``); ``message`` keeps its first line only.
     """
-    duration_ms = round((time.time() - start_time) * 1000, 1)
+    duration_ms = _elapsed_ms(start_time, duration_ms)
     safe_params = _sanitize_params(params or {})
     if outcome not in TOOL_CALL_OUTCOMES:
         outcome = "ok"
@@ -417,10 +441,18 @@ def log_log_epoch_backfill_event(
     records_checked: int,
     records_missing: int,
     records_updated: int,
-    start_time: float,
+    start_time: float | None = None,
+    *,
+    duration_ms: float | None = None,
 ) -> dict[str, Any]:
-    """Emit one ``log_epoch_backfill`` event. ``start_time`` is a ``time.time()`` value."""
-    duration_ms = round((time.time() - start_time) * 1000, 1)
+    """Emit one ``log_epoch_backfill`` event.
+
+    Same timing rules as ``log_tool_call_event``: ``duration_ms`` (from
+    ``time.perf_counter()``) wins over the legacy ``start_time``
+    (``time.time()``); the result is clamped to >= 0. One of the two is
+    required (without either, the event is dropped and reported once).
+    """
+    duration_ms = _elapsed_ms(start_time, duration_ms)
     message = (
         f"backfilled epoch timestamps on {records_updated}/{records_missing} legacy log chunks "
         f"in {collection} ({records_checked} checked) in {duration_ms:.0f}ms"
@@ -440,7 +472,9 @@ def log_log_epoch_backfill_event(
 # Counters
 # ---------------------------------------------------------------------------
 
+# Wall clock for the ``started_at`` timestamp, monotonic clock for uptime.
 _PROCESS_STARTED_AT = time.time()
+_PROCESS_STARTED_PERF = time.perf_counter()
 
 
 class _Counters:
@@ -559,7 +593,7 @@ def get_metrics_snapshot() -> dict[str, Any]:
             "pid": os.getpid(),
             "started_at": datetime.fromtimestamp(_PROCESS_STARTED_AT, timezone.utc)
             .strftime("%Y-%m-%dT%H:%M:%SZ"),
-            "uptime_seconds": round(time.time() - _PROCESS_STARTED_AT, 1),
+            "uptime_seconds": round(time.perf_counter() - _PROCESS_STARTED_PERF, 1),
         },
         **_counters.snapshot(),
     }
