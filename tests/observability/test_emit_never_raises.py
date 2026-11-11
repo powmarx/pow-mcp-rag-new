@@ -254,20 +254,67 @@ def test_param_with_raising_str_and_repr_still_emits(log_file, capsys):
     assert _file_records(log_file) == [rec]
 
 
-def _circular() -> dict:
+def _circular_dict() -> dict:
     params: dict = {"a": []}
     params["a"].append(params)
     return params
 
 
-@pytest.mark.parametrize(
-    "params",
-    [
-        pytest.param(_circular(), id="circular-reference"),
-        pytest.param({(1, 2): "tuple key"}, id="non-string-key"),
-    ],
-)
-def test_unserialisable_params_keep_the_rest_of_the_event(params, log_file, capsys):
+def _circular_list() -> dict:
+    lst: list = [1]
+    lst.append(lst)
+    return {"l": lst, "k": 1}
+
+
+def _shared_not_circular() -> dict:
+    shared = [1, 2]
+    return {"a": shared, "b": {"c": shared}, (0,): "forces the fallback"}
+
+
+class _UnprintableKey:
+    def __hash__(self):
+        return 1
+
+    def __str__(self):
+        raise RuntimeError("no str")
+
+
+# (params passed to the tool, params expected in the JSON line)
+UNSERIALISABLE_PARAMS = [
+    # The tool_call helper copies the top-level params dict, so the cycle is
+    # cut where the original dict repeats, one level down.
+    pytest.param(_circular_dict(), {"a": [{"a": "<circular>"}]}, id="circular-dict"),
+    pytest.param(_circular_list(), {"l": [1, "<circular>"], "k": 1}, id="circular-list"),
+    pytest.param({(1, 2): "tuple key"}, {"(1, 2)": "tuple key"}, id="tuple-key"),
+    pytest.param(
+        {"query": "q", "top_k": 5, "nested": {"deep": {frozenset(): 1}, "ok": [1, "x"]}},
+        {"query": "q", "top_k": 5, "nested": {"deep": {"frozenset()": 1}, "ok": [1, "x"]}},
+        id="bad-key-deep-inside-good-siblings-untouched",
+    ),
+    pytest.param(
+        # json.dumps turns these native keys into "1" / "null" / "true" / "1.5":
+        # the fallback must do exactly the same.
+        # (2, not 1: in Python 1 == True, so they would be the same dict key.)
+        {2: "int", None: "none", True: "bool", 1.5: "float", (2,): "tuple"},
+        {"2": "int", "null": "none", "true": "bool", "1.5": "float", "(2,)": "tuple"},
+        id="native-keys-keep-json-conversion",
+    ),
+    pytest.param(
+        _shared_not_circular(),
+        {"a": [1, 2], "b": {"c": [1, 2]}, "(0,)": "forces the fallback"},
+        id="shared-reference-is-not-circular",
+    ),
+    pytest.param(
+        {"p": Path("inc/a.h"), "s": {3}, "u": _Unprintable(), (9,): "x"},
+        {"p": str(Path("inc/a.h")), "s": "{3}", "u": "<unprintable _Unprintable>", "(9,)": "x"},
+        id="odd-values-same-as-normal-path",
+    ),
+    pytest.param({_UnprintableKey(): "v"}, {"<unprintable _UnprintableKey>": "v"}, id="unprintable-key"),
+]
+
+
+@pytest.mark.parametrize("params, expected", UNSERIALISABLE_PARAMS)
+def test_unserialisable_params_stay_an_object(params, expected, log_file, capsys):
     assert ToolCall("a", params).ok(2, "text") == "text"
     assert ToolCall("a", params).ok(2, "text") == "text"
 
@@ -276,13 +323,60 @@ def test_unserialisable_params_keep_the_rest_of_the_event(params, log_file, caps
     recs = _json_records(lines)
     assert len(recs) == 2
     for rec in recs:
-        # Every envelope/event field survives; only the bad value is stringified.
+        assert rec["params"] == expected, "params stays an object; only the bad key/value is text"
+        # Every envelope / event field survives unchanged.
         assert rec["event"] == "tool_call" and rec["tool"] == "a"
         assert rec["result_count"] == 2 and rec["outcome"] == "ok"
         assert isinstance(rec["duration_ms"], float)
-        assert isinstance(rec["params"], str)
+        assert set(rec) == {"ts", "level", "event", "pid", "message", "tool", "params",
+                            "duration_ms", "result_count", "outcome"}
     assert _file_records(log_file) == recs
     assert _tool_calls_total() == 2
+
+
+def test_too_deeply_nested_params_stay_an_object(log_file, capsys):
+    deep: dict = {}
+    node = deep
+    for _ in range(20_000):  # deeper than json.dumps can go (RecursionError)
+        node["n"] = {}
+        node = node["n"]
+
+    assert ToolCall("a", {"deep": deep, "k": 1}).ok(1, "text") == "text"
+
+    rec = _json_records(_stderr_lines(capsys))[0]
+    params = rec["params"]
+    assert isinstance(params, dict) and params["k"] == 1
+    depth, node = 0, params["deep"]
+    while isinstance(node, dict):
+        node, depth = node["n"], depth + 1
+    assert node == "<too deep>"
+    assert depth < observability._MAX_JSON_DEPTH
+    assert _file_records(log_file) == [rec]
+
+
+def _nested(levels: int) -> dict:
+    root: dict = {}
+    node = root
+    for _ in range(levels):
+        node["n"] = {}
+        node = node["n"]
+    return root
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        {"ts": "t", "event": "tool_call", "params": {"query": "q", "top_k": 5, "xs": [1, 2.5, None, True]}},
+        {"params": {"p": Path("a/b"), "t": (1, 2), "e": "", "u": "ünïcode ✓"}},
+        {"params": {1: "int key", None: "none key"}},
+        {"params": {}},
+        {"params": {"deep": _nested(150)}},
+    ],
+)
+def test_fallback_does_not_change_what_serialises_normally(value):
+    """The fallback is only used when ``json.dumps`` fails, but it must render
+    every good value exactly as the normal path does."""
+    assert observability._dumps(observability._json_safe(value)) == observability._dumps(value)
 
 
 @pytest.mark.parametrize(

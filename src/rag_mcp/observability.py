@@ -209,13 +209,60 @@ def _dumps(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, default=_safe_str, separators=(",", ":"))
 
 
+# Nesting limit for the serialisation fallback (``_json_safe``, recursive in
+# Python, so well below the default 1000-frame recursion limit). Tool params
+# are flat in practice; json.dumps itself handles a few thousand levels, so
+# only values nested deeper than this are cut in the fallback.
+_MAX_JSON_DEPTH = 200
+_JSON_SCALARS = (str, int, float, bool, type(None))
+
+
+def _json_safe(value: Any, _depth: int = 0, _path: set[int] | None = None) -> Any:
+    """Copy of ``value`` that ``json.dumps`` can always serialise, with the
+    same structure: dicts stay objects, lists/tuples stay arrays, and only the
+    parts the normal path cannot handle become text.
+
+    * a key that is not a str/int/float/bool/None -> ``str(key)``
+      (str/int/float/bool/None keys are left for ``json.dumps`` to convert,
+      exactly as on the normal path)
+    * a circular reference -> ``"<circular>"`` (a value shared by two
+      branches is not circular and is kept)
+    * nesting deeper than ``_MAX_JSON_DEPTH`` -> ``"<too deep>"``
+    * any other object -> ``str(value)``, as ``default=_safe_str`` does
+
+    Two keys that become the same text keep the last value.
+    """
+    if isinstance(value, _JSON_SCALARS):
+        return value
+    if not isinstance(value, (dict, list, tuple)):
+        return _safe_str(value)
+    if _path is None:
+        _path = set()
+    if id(value) in _path:
+        return "<circular>"
+    if _depth >= _MAX_JSON_DEPTH:
+        return "<too deep>"
+    _path.add(id(value))
+    try:
+        if isinstance(value, dict):
+            out: dict[Any, Any] = {}
+            for key, item in value.items():
+                safe_key = key if isinstance(key, _JSON_SCALARS) else _safe_str(key)
+                out[safe_key] = _json_safe(item, _depth + 1, _path)
+            return out
+        return [_json_safe(item, _depth + 1, _path) for item in value]
+    finally:
+        _path.discard(id(value))
+
+
 def _serialize(record: dict[str, Any]) -> str | None:
     """One JSON line for ``record``; never raises.
 
-    If the record as a whole cannot be serialised (circular reference,
-    non-string dict key, ...), each top-level field that fails on its own is
-    replaced by its ``str()`` so the envelope and the event fields survive.
-    Returns None only if even that fails.
+    If the record cannot be serialised as is (circular reference, non-string
+    dict key, nesting too deep, ...), it is serialised through ``_json_safe``:
+    every field keeps its type (``params`` stays an object) and only the
+    offending keys/values inside become text. Returns None only if even that
+    fails.
     """
     try:
         return _dumps(record)
@@ -223,17 +270,10 @@ def _serialize(record: dict[str, Any]) -> str | None:
         _warn_once(
             "serialise",
             f"cannot serialise an event ({_describe(e)}); "
-            "unserialisable fields are written as plain strings",
+            "the keys/values that cannot be serialised are written as text",
         )
     try:
-        safe: dict[str, Any] = {}
-        for key, value in record.items():
-            try:
-                _dumps(value)
-                safe[key] = value
-            except Exception:
-                safe[key] = _safe_str(value)
-        return _dumps(safe)
+        return _dumps(_json_safe(record))
     except Exception:
         return None
 
@@ -335,7 +375,7 @@ def _elapsed_ms(start_time: float | None, duration_ms: float | None) -> float:
 
 def _format_params(params: dict[str, Any]) -> str:
     """Same rendering as the old free-text line: query first, then the rest."""
-    rest = ", ".join(f"{k}={_safe_repr(v)}" for k, v in params.items() if k != "query")
+    rest = ", ".join(f"{_safe_str(k)}={_safe_repr(v)}" for k, v in params.items() if k != "query")
     query = params.get("query")
     if query:
         return f"query={_safe_repr(query)}" + (f", {rest}" if rest else "")

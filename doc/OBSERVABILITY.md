@@ -52,8 +52,10 @@ stderr only. Logging never breaks a tool call or an indexing run.
 The same applies to the other steps of writing an event: if stderr cannot be written (for
 example, the client closed the pipe), the in-process counters fail, or a parameter cannot be
 serialised, the first failure of each kind prints one `[observability] WARNING: ...` line and the
-other steps carry on. A failing stderr still updates the counters and the file. A value that
-cannot be serialised is written as its plain-text form. An embedding error is always re-raised
+other steps carry on. A failing stderr still updates the counters and the file. If `params` cannot
+be serialised (a circular reference or a non-string key, for example), it is still written as a
+JSON object: only the key or value that cannot be serialised is written as text (`"<circular>"`,
+`"(1, 2)"`, ...). An embedding error is always re-raised
 unchanged. If stderr itself is the broken sink, its warning is usually lost too.
 
 ---
