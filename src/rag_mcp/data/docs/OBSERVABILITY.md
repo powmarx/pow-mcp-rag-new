@@ -49,6 +49,13 @@ If the file cannot be written (read-only volume, permissions), one
 `[observability] WARNING: cannot append to ...` line is printed and the process carries on with
 stderr only. Logging never breaks a tool call or an indexing run.
 
+The same applies to the other steps of writing an event: if stderr cannot be written (for
+example, the client closed the pipe), the in-process counters fail, or a parameter cannot be
+serialised, the first failure of each kind prints one `[observability] WARNING: ...` line and the
+other steps carry on. A failing stderr still updates the counters and the file. A value that
+cannot be serialised is written as its plain-text form. An embedding error is always re-raised
+unchanged. If stderr itself is the broken sink, its warning is usually lost too.
+
 ---
 
 ## Log format

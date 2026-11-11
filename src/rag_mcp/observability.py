@@ -14,8 +14,13 @@ Every event is one JSON object, emitted as a single line to two sinks:
 
 Design constraints:
   * stdlib only (no Prometheus, no daemon, no extra dependencies).
-  * Emitting an event must never break the caller: file-sink failures are
-    reported once on stderr and then ignored.
+  * Emitting an event must never break the caller. Each step of ``emit()``
+    (counter update, serialisation, stderr write, file append) is guarded on
+    its own, so one failing step neither raises nor stops the others. The
+    first failure of each kind is reported once on stderr
+    (``[observability] WARNING: ...``) and then ignored; ``configure()``
+    re-arms the warnings. Only ``Exception`` is swallowed, so
+    ``KeyboardInterrupt`` / ``SystemExit`` still propagate.
   * The file is opened in append mode per write (no long-lived handle), so a
     line is one ``write()`` call; a process-wide lock serialises writers
     inside this process.
@@ -74,6 +79,7 @@ identical shape by construction; only ``source`` and the ``process`` /
 
 from __future__ import annotations
 
+import functools
 import json
 import os
 import sys
@@ -94,7 +100,10 @@ MAX_ERROR_CHARS = 500
 
 _configured_path: Path | None = None
 _file_lock = threading.Lock()
-_file_sink_warned = False
+# Failure kinds already reported by ``_warn_once`` ("file", "stderr",
+# "counters", "serialise", "event:<helper>").
+_warned: set[str] = set()
+_warned_lock = threading.Lock()
 
 
 # ---------------------------------------------------------------------------
@@ -107,9 +116,10 @@ def configure(log_path: str | Path | None) -> None:
 
     Idempotent. ``RAG_OBSERVABILITY_LOG_PATH`` still wins if set.
     """
-    global _configured_path, _file_sink_warned
+    global _configured_path
     _configured_path = Path(log_path) if log_path else None
-    _file_sink_warned = False
+    with _warned_lock:
+        _warned.clear()
 
 
 def default_log_path(storage_path: str | Path) -> Path:
@@ -130,39 +140,141 @@ def resolve_log_path() -> Path | None:
 # ---------------------------------------------------------------------------
 
 
+def _safe_str(value: Any) -> str:
+    """``str(value)`` that cannot raise (used as ``json.dumps`` default too)."""
+    try:
+        return str(value)
+    except Exception:
+        return f"<unprintable {type(value).__name__}>"
+
+
+def _safe_repr(value: Any) -> str:
+    try:
+        return repr(value)
+    except Exception:
+        return f"<unprintable {type(value).__name__}>"
+
+
+def _describe(exc: BaseException) -> str:
+    return f"{type(exc).__name__}: {_safe_str(exc)}"
+
+
+def _warn_once(kind: str, text: str) -> None:
+    """Report the first failure of ``kind`` on stderr; later ones are silent.
+
+    Best effort: if stderr itself is the broken sink, the warning is usually
+    lost too. Never raises.
+    """
+    with _warned_lock:
+        if kind in _warned:
+            return
+        _warned.add(kind)
+    stream = sys.stderr
+    if stream is None:
+        return
+    try:
+        print(f"[observability] WARNING: {text}", file=stream)
+    except Exception:
+        pass
+
+
+def _never_raises(fn):
+    """Last-resort guard for the public ``log_*_event`` helpers: a failure
+    while *building* an event (bad arguments) is reported once and the helper
+    returns ``{}`` instead of raising into the caller."""
+
+    @functools.wraps(fn)
+    def wrapper(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        try:
+            return fn(*args, **kwargs)
+        except Exception as e:
+            _warn_once(
+                f"event:{fn.__name__}",
+                f"{fn.__name__} failed ({_describe(e)}); event dropped",
+            )
+            return {}
+
+    return wrapper
+
+
 def _utc_now_iso() -> str:
     now = datetime.now(timezone.utc)
     return now.strftime("%Y-%m-%dT%H:%M:%S.") + f"{now.microsecond // 1000:03d}Z"
 
 
-def _serialize(record: dict[str, Any]) -> str:
-    # default=str: never let an odd param type (Path, Enum, ...) break a tool call.
-    return json.dumps(record, ensure_ascii=False, default=str, separators=(",", ":"))
+def _dumps(value: Any) -> str:
+    # default=_safe_str: never let an odd param type (Path, Enum, an object
+    # whose __str__ raises, ...) break a tool call.
+    return json.dumps(value, ensure_ascii=False, default=_safe_str, separators=(",", ":"))
+
+
+def _serialize(record: dict[str, Any]) -> str | None:
+    """One JSON line for ``record``; never raises.
+
+    If the record as a whole cannot be serialised (circular reference,
+    non-string dict key, ...), each top-level field that fails on its own is
+    replaced by its ``str()`` so the envelope and the event fields survive.
+    Returns None only if even that fails.
+    """
+    try:
+        return _dumps(record)
+    except Exception as e:
+        _warn_once(
+            "serialise",
+            f"cannot serialise an event ({_describe(e)}); "
+            "unserialisable fields are written as plain strings",
+        )
+    try:
+        safe: dict[str, Any] = {}
+        for key, value in record.items():
+            try:
+                _dumps(value)
+                safe[key] = value
+            except Exception:
+                safe[key] = _safe_str(value)
+        return _dumps(safe)
+    except Exception:
+        return None
+
+
+def _write_stderr_line(line: str) -> None:
+    # ``print(file=None)`` would fall back to stdout, which is the MCP
+    # JSON-RPC channel in stdio mode: write nothing when there is no stderr.
+    stream = sys.stderr
+    if stream is None:
+        return
+    try:
+        print(line, file=stream)
+    except Exception as e:
+        _warn_once(
+            "stderr",
+            f"cannot write to stderr ({_describe(e)}); "
+            "events still go to the counters and the file sink",
+        )
 
 
 def _write_file_line(line: str) -> None:
-    global _file_sink_warned
-    path = resolve_log_path()
-    if path is None:
-        return
+    path: Path | None = None
     try:
+        path = resolve_log_path()
+        if path is None:
+            return
         with _file_lock:
             path.parent.mkdir(parents=True, exist_ok=True)
             with open(path, "a", encoding="utf-8") as fh:
                 fh.write(line + "\n")
-    except OSError as e:
-        if not _file_sink_warned:
-            _file_sink_warned = True
-            print(
-                f"[observability] WARNING: cannot append to {path} ({e}); "
-                "file sink disabled for this process, stderr only",
-                file=sys.stderr,
-            )
+    except Exception as e:
+        _warn_once(
+            "file",
+            f"cannot append to {path} ({_safe_str(e)}); "
+            "file sink disabled for this process, stderr only",
+        )
 
 
 def emit(event: str, message: str, level: str = "INFO", **fields: Any) -> dict[str, Any]:
     """Build the envelope, write one JSON line to stderr and (if enabled) to
-    the JSONL file. Returns the record (handy for tests)."""
+    the JSONL file. Returns the record (handy for tests). Never raises
+    ``Exception``: each step is guarded on its own (see module docstring)."""
     record: dict[str, Any] = {
         "ts": _utc_now_iso(),
         "level": level,
@@ -171,10 +283,18 @@ def emit(event: str, message: str, level: str = "INFO", **fields: Any) -> dict[s
         "message": message,
     }
     record.update(fields)
-    _counters.ingest(record)
+    try:
+        _counters.ingest(record)
+    except Exception as e:
+        _warn_once(
+            "counters",
+            f"cannot update the in-process counters ({_describe(e)}); "
+            "get_metrics may undercount, events are still written",
+        )
     line = _serialize(record)
-    print(line, file=sys.stderr)
-    _write_file_line(line)
+    if line is not None:
+        _write_stderr_line(line)
+        _write_file_line(line)
     return record
 
 
@@ -198,16 +318,17 @@ def _sanitize_params(params: dict[str, Any]) -> dict[str, Any]:
 
 def _format_params(params: dict[str, Any]) -> str:
     """Same rendering as the old free-text line: query first, then the rest."""
-    rest = ", ".join(f"{k}={v!r}" for k, v in params.items() if k != "query")
+    rest = ", ".join(f"{k}={_safe_repr(v)}" for k, v in params.items() if k != "query")
     query = params.get("query")
     if query:
-        return f"query={query!r}" + (f", {rest}" if rest else "")
+        return f"query={_safe_repr(query)}" + (f", {rest}" if rest else "")
     return rest
 
 
 TOOL_CALL_OUTCOMES = ("ok", "error")
 
 
+@_never_raises
 def log_tool_call_event(
     tool: str,
     params: dict[str, Any],
@@ -229,7 +350,7 @@ def log_tool_call_event(
         outcome = "ok"
     head = f"{tool}({_format_params(safe_params)})"
     if outcome == "error":
-        error_text = _truncate(str(error or ""), MAX_ERROR_CHARS)
+        error_text = _truncate(_safe_str(error or ""), MAX_ERROR_CHARS)
         first_line = error_text.splitlines()[0] if error_text else ""
         message = f"{head} -> error in {duration_ms:.0f}ms: {first_line}"
         return emit(
@@ -259,6 +380,7 @@ def log_tool_call_event(
 # ---------------------------------------------------------------------------
 
 
+@_never_raises
 def log_embed_failure_event(
     error: BaseException,
     kind: str,
@@ -267,7 +389,7 @@ def log_embed_failure_event(
 ) -> dict[str, Any]:
     """Emit one ``embed_failure`` event (level ERROR). Never raises."""
     error_type = type(error).__name__
-    error_text = _truncate(str(error), MAX_ERROR_CHARS)
+    error_text = _truncate(_safe_str(error), MAX_ERROR_CHARS)
     message = (
         f"embedding failed (kind={kind}, batch_size={batch_size}, model={model}): "
         f"{error_type}: {error_text}"
@@ -289,6 +411,7 @@ def log_embed_failure_event(
 # ---------------------------------------------------------------------------
 
 
+@_never_raises
 def log_log_epoch_backfill_event(
     collection: str,
     records_checked: int,
