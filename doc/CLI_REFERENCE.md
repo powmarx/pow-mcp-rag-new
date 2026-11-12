@@ -181,7 +181,7 @@ exactly like `serve` does (`RAG_CONFIG_PATH` / `RAG_DATA_PATH` apply).
 ```
 $ rag-mcp get_metrics
 Event log : /home/me/.local/share/rag-mcp/observability/events.jsonl
-Events    : 7 parsed, 0 skipped (malformed/unknown), 2 process(es)
+Events    : 7 parsed, 0 skipped (malformed/unknown/wrong-typed), 2 process(es)
 Span      : 2026-10-31T22:13:31.994Z -> 2026-10-31T22:13:32.353Z
 
 Tool calls: 4 (1 error)
@@ -199,8 +199,9 @@ Log-epoch backfills: 1 event(s), 3 record(s) updated
 `errors` counts calls that returned an error text to the client; `zero-result` counts
 *successful* calls with nothing to report (the two never overlap). A missing file is reported
 (`file not found — nothing has been logged yet`) with zero counters and exit code `0`.
-Malformed or truncated lines are skipped and counted, never fatal; records from versions
-without an `outcome` field replay as successes.
+Malformed or truncated lines, unknown event types and lines with a wrong-typed field are skipped
+and counted, never fatal (see the replay rules in `rag-mcp docs observability`); records from
+versions without an `outcome` field replay as successes.
 
 ---
 

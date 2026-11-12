@@ -337,5 +337,5 @@ def test_cli_report_survives_a_wrong_typed_line(tmp_path, monkeypatch, capsys):
             assert (snap["file"]["lines_parsed"], snap["file"]["lines_skipped"]) == (2, 2)
             assert snap["tool_calls"]["by_tool"]["search_docs"]["total_duration_ms"] == 10.0
         else:
-            assert "Events    : 2 parsed, 2 skipped (malformed/unknown), 1 process(es)" in out
+            assert "Events    : 2 parsed, 2 skipped (malformed/unknown/wrong-typed), 1 process(es)" in out
             assert "Tool calls: 2" in out

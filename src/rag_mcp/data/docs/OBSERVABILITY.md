@@ -288,7 +288,7 @@ Text report:
 ```
 $ rag-mcp get_metrics
 Event log : /tmp/obs-demo/events.jsonl
-Events    : 7 parsed, 0 skipped (malformed/unknown), 2 process(es)
+Events    : 7 parsed, 0 skipped (malformed/unknown/wrong-typed), 2 process(es)
 Span      : 2026-10-31T22:13:31.994Z -> 2026-10-31T22:13:32.353Z
 
 Tool calls: 4 (1 error)

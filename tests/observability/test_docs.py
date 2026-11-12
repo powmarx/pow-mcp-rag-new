@@ -159,6 +159,19 @@ def test_cli_reference_documents_get_metrics_and_env_var():
     assert "rag-mcp docs observability" in text
 
 
+@pytest.mark.parametrize("doc_name", ["OBSERVABILITY.md", "CLI_REFERENCE.md"])
+def test_sample_report_events_line_matches_the_real_output(doc_name, tmp_path):
+    """The sample CLI report in the docs uses the label the code prints."""
+    path = tmp_path / "events.jsonl"
+    path.write_text('{"event":"tool_call","tool":"a","duration_ms":1.0}\n', encoding="utf-8")
+    snap = observability.aggregate_events_from_log(path)
+    snap["file"].update(lines_parsed=7, lines_skipped=0, process_count=2)  # the docs' sample numbers
+    (events_line,) = [ln for ln in observability.format_metrics_text(snap).splitlines() if ln.startswith("Events")]
+
+    text = (_REPO_ROOT / "doc" / doc_name).read_text(encoding="utf-8")
+    assert events_line in text
+
+
 def test_tools_guide_documents_get_metrics_tool():
     text = (_REPO_ROOT / "doc" / "TOOLS_GUIDE.md").read_text(encoding="utf-8")
     assert "| 20 | [`get_metrics`]" in text

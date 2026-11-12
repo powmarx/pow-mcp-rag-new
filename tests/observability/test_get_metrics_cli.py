@@ -73,7 +73,7 @@ def test_human_readable_report_by_default(events_file, monkeypatch, capsys):
     out = _run_cli(monkeypatch, capsys, "--file", str(events_file))
 
     assert f"Event log : {events_file}" in out
-    assert "Events    : 5 parsed, 0 skipped (malformed/unknown), 1 process(es)" in out
+    assert "Events    : 5 parsed, 0 skipped (malformed/unknown/wrong-typed), 1 process(es)" in out
     assert "Tool calls: 3" in out
     assert "search_docs" in out and "list_projects" in out
     assert "Embed failures: 1" in out

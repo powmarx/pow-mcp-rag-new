@@ -803,7 +803,7 @@ def format_metrics_text(snapshot: dict[str, Any]) -> str:
             span = f"{f['first_ts']} -> {f['last_ts']}" if f["first_ts"] else "-"
             out.append(
                 f"Events    : {f['lines_parsed']} parsed, {f['lines_skipped']} skipped "
-                f"(malformed/unknown), {f['process_count']} process(es)"
+                f"(malformed/unknown/wrong-typed), {f['process_count']} process(es)"
             )
             out.append(f"Span      : {span}")
     else:
