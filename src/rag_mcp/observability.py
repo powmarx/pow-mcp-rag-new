@@ -82,6 +82,7 @@ from __future__ import annotations
 
 import functools
 import json
+import math
 import os
 import sys
 import threading
@@ -325,7 +326,12 @@ def emit(event: str, message: str, level: str = "INFO", **fields: Any) -> dict[s
     }
     record.update(fields)
     try:
-        _counters.ingest(record)
+        if not _counters.ingest(record) and event in _COUNTED_EVENTS:
+            _warn_once(
+                "counters",
+                f"counters skipped a {event} event ({_invalid_reason(record)}); "
+                "get_metrics may undercount, events are still written",
+            )
     except Exception as e:
         _warn_once(
             "counters",
@@ -517,6 +523,90 @@ _PROCESS_STARTED_AT = time.time()
 _PROCESS_STARTED_PERF = time.perf_counter()
 
 
+_COUNTED_EVENTS = ("tool_call", "embed_failure", "log_epoch_backfill")
+
+
+class _InvalidField(ValueError):
+    """A counted field has the wrong type or value (the record is skipped)."""
+
+    def __init__(self, field: str, expected: str, value: Any):
+        super().__init__(f"{field}: expected {expected}, got {type(value).__name__}")
+
+
+def _name_field(record: dict[str, Any], field: str) -> str:
+    """A string; missing or null -> "?"."""
+    value = record.get(field)
+    if value is None:
+        return "?"
+    if isinstance(value, str):
+        return value
+    raise _InvalidField(field, "a string", value)
+
+
+def _duration_field(record: dict[str, Any], field: str) -> float:
+    """A finite number (not bool); missing or null -> 0.0. A negative value
+    is counted as 0.0, not rejected: files written before durations used a
+    monotonic clock can contain them (wall-clock step)."""
+    value = record.get(field)
+    if value is None:
+        return 0.0
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise _InvalidField(field, "a number", value)
+    try:
+        number = float(value)
+    except OverflowError:  # an int too large for a float
+        raise _InvalidField(field, "a finite number", value) from None
+    if not math.isfinite(number):
+        raise _InvalidField(field, "a finite number", value)
+    return max(0.0, number)
+
+
+def _count_field(record: dict[str, Any], field: str, default: int | None) -> int | None:
+    """A non-negative integer (not bool); missing or null -> ``default``."""
+    value = record.get(field)
+    if value is None:
+        return default
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise _InvalidField(field, "a non-negative integer", value)
+    return value
+
+
+def _optional_str_field(record: dict[str, Any], field: str) -> str | None:
+    value = record.get(field)
+    if value is None or isinstance(value, str):
+        return value
+    raise _InvalidField(field, "a string", value)
+
+
+def _parse_counted(record: dict[str, Any]) -> tuple[str, tuple] | None:
+    """Read and check every field the counters use, before anything is
+    counted (so a bad record can never be half-counted). Returns None for an
+    event type the counters do not know; raises ``_InvalidField``."""
+    event = record.get("event")
+    if event == "tool_call":
+        return event, (
+            _name_field(record, "tool"),
+            _duration_field(record, "duration_ms"),
+            _count_field(record, "result_count", None),
+            # Records written before ``outcome`` existed (and unknown values
+            # from newer writers) replay as "ok".
+            _optional_str_field(record, "outcome") == "error",
+        )
+    if event == "embed_failure":
+        return event, (_name_field(record, "kind"), _name_field(record, "error_type"))
+    if event == "log_epoch_backfill":
+        return event, (_name_field(record, "collection"), _count_field(record, "records_updated", 0))
+    return None
+
+
+def _invalid_reason(record: dict[str, Any]) -> str:
+    try:
+        _parse_counted(record)
+    except _InvalidField as e:
+        return str(e)
+    return "unknown event type"
+
+
 class _Counters:
     """Thread-safe aggregate counters over events. Fed by ``emit()`` (live)
     and by ``aggregate_events_from_log()`` (replay) through the same
@@ -535,17 +625,20 @@ class _Counters:
             self._backfills_by_collection: dict[str, dict[str, int]] = {}
 
     def ingest(self, record: dict[str, Any]) -> bool:
-        """Fold one event record into the counters. Unknown event types are
-        ignored (returns False) so old/new log files can be replayed safely."""
-        event = record.get("event")
+        """Fold one event record into the counters. Returns False, counting
+        nothing, for unknown event types (so old/new log files can be
+        replayed safely) and for records whose counted fields have the wrong
+        type (see ``_parse_counted``)."""
+        try:
+            parsed = _parse_counted(record)
+        except _InvalidField:
+            return False
+        if parsed is None:
+            return False
+        event, values = parsed
         with self._lock:
             if event == "tool_call":
-                tool = str(record.get("tool", "?"))
-                duration = float(record.get("duration_ms") or 0.0)
-                result_count = record.get("result_count")
-                # Records written before ``outcome`` existed (and unknown
-                # values from newer writers) replay as "ok".
-                is_error = record.get("outcome") == "error"
+                tool, duration, result_count, is_error = values
                 t = self._tool_calls.setdefault(
                     tool,
                     {
@@ -565,22 +658,18 @@ class _Counters:
                     # Only successful calls count as "zero result": an error is
                     # not an empty answer.
                     t["zero_result_calls"] += 1
-                return True
-            if event == "embed_failure":
-                kind = str(record.get("kind", "?"))
-                error_type = str(record.get("error_type", "?"))
+            elif event == "embed_failure":
+                kind, error_type = values
                 self._embed_failures_by_kind[kind] = self._embed_failures_by_kind.get(kind, 0) + 1
                 self._embed_failures_by_error_type[error_type] = (
                     self._embed_failures_by_error_type.get(error_type, 0) + 1
                 )
-                return True
-            if event == "log_epoch_backfill":
-                collection = str(record.get("collection", "?"))
+            else:  # log_epoch_backfill
+                collection, records_updated = values
                 c = self._backfills_by_collection.setdefault(collection, {"events": 0, "records_updated": 0})
                 c["events"] += 1
-                c["records_updated"] += int(record.get("records_updated") or 0)
-                return True
-        return False
+                c["records_updated"] += records_updated
+        return True
 
     def snapshot(self) -> dict[str, Any]:
         with self._lock:
@@ -647,7 +736,8 @@ def get_metrics_snapshot() -> dict[str, Any]:
 def aggregate_events_from_log(path: str | Path) -> dict[str, Any]:
     """Replay a JSONL events file into the same snapshot shape as
     ``get_metrics_snapshot()``. Malformed or truncated lines (e.g. a crash
-    mid-write) and unknown event types are skipped and counted, never fatal.
+    mid-write), unknown event types and records whose counted fields have the
+    wrong type are skipped and counted, never fatal.
     A missing file yields an all-zero snapshot with ``file.exists == False``."""
     path = Path(path)
     counters = _Counters()
@@ -668,7 +758,13 @@ def aggregate_events_from_log(path: str | Path) -> dict[str, Any]:
                 except json.JSONDecodeError:
                     lines_skipped += 1
                     continue
-                if not isinstance(record, dict) or not counters.ingest(record):
+                try:
+                    counted = isinstance(record, dict) and counters.ingest(record)
+                except Exception:
+                    # Safety net: whatever a future field does, one line never
+                    # stops the replay.
+                    counted = False
+                if not counted:
                     lines_skipped += 1
                     continue
                 lines_parsed += 1

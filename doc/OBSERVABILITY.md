@@ -333,6 +333,25 @@ Replay rules:
   mid-write), not a JSON object, or have an unknown `event` are **skipped and counted** in
   `lines_skipped` — never fatal, so a file from a newer version with extra event types still
   replays.
+- A valid JSON line whose **counted fields** have the wrong type is also **skipped and counted** in
+  `lines_skipped`; nothing from it is counted. The counted fields and their types:
+
+  | Event | Field | Must be |
+  |---|---|---|
+  | `tool_call` | `tool`, `outcome` | string |
+  | `tool_call` | `duration_ms` | finite number |
+  | `tool_call` | `result_count` | non-negative integer |
+  | `embed_failure` | `kind`, `error_type` | string |
+  | `log_epoch_backfill` | `collection` | string |
+  | `log_epoch_backfill` | `records_updated` | non-negative integer |
+
+  `true` / `false` are not numbers here, numeric strings such as `"12"` are not numbers, and
+  `NaN` / `Infinity` are not finite. A missing or `null` field keeps its default: `"?"` for the
+  strings, `0` for `duration_ms` and `records_updated`, `"ok"` for `outcome`, and "not a
+  zero-result call" for `result_count`. Other fields (`params`, `message`, `error`, ...) are not
+  checked.
+- A **negative** `duration_ms` is counted as `0`, not skipped: files written before durations used
+  a monotonic clock can contain them (a system clock change during a call).
 - `tool_call` records without an `outcome` field (written by versions that predate it) replay as
   `ok`, as do unknown `outcome` values from a newer writer — so an old file and a new binary, or
   vice versa, still agree on `count`; only `error_calls` is `0` for the old records.
