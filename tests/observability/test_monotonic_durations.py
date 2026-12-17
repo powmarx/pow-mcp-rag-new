@@ -2,8 +2,9 @@
 
 ``duration_ms`` in ``tool_call`` and ``log_epoch_backfill`` events, and
 ``process.uptime_seconds`` in the live snapshot, are measured with
-``time.perf_counter()``, so a wall-clock step (NTP correction, manual change,
-VM resume) can neither make them negative nor inflate them. ``ts`` and
+``time.perf_counter()``, so a wall-clock step (NTP correction, manual
+change) can neither make them negative nor inflate them. Whether time spent
+with the machine suspended is included depends on the platform. ``ts`` and
 ``process.started_at`` are timestamps and stay on the wall clock.
 
 The legacy ``start_time`` argument (a ``time.time()`` value) still works and
@@ -156,11 +157,38 @@ def test_explicit_duration_wins_over_start_time():
     assert rec["duration_ms"] == 12.3
 
 
-@pytest.mark.parametrize("bad", [-5.0, -0.01, float("nan")], ids=["neg", "tiny-neg", "nan"])
-def test_explicit_negative_or_nan_duration_is_clamped_to_zero(bad):
+def _strict_json(line: str) -> dict:
+    def reject(constant):
+        raise AssertionError(f"non-standard JSON constant {constant} in {line!r}")
+
+    return json.loads(line, parse_constant=reject)
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [-5.0, -0.01, float("nan"), float("inf"), float("-inf")],
+    ids=["neg", "tiny-neg", "nan", "inf", "minus-inf"],
+)
+def test_explicit_negative_nan_or_infinite_duration_is_clamped_to_zero(bad, capsys):
     rec = observability.log_tool_call_event("a", {}, time.time(), 1, duration_ms=bad)
     assert rec["duration_ms"] == 0.0
     assert str(rec["duration_ms"]) == "0.0", "no -0.0"
+    lines = [ln for ln in capsys.readouterr().err.splitlines() if ln.strip()]
+    assert len(lines) == 1, "one event line, no warning: the counters accept it"
+    assert _strict_json(lines[0])["duration_ms"] == 0.0
+    assert _by_tool("a")["total_duration_ms"] == 0.0
+
+
+@pytest.mark.parametrize("start", [float("-inf"), float("inf"), float("nan")], ids=["minus-inf", "inf", "nan"])
+def test_legacy_non_finite_start_time_is_clamped_to_zero(start, capsys):
+    rec = observability.log_tool_call_event("a", {}, start, 1)
+    assert rec["duration_ms"] == 0.0
+    assert _strict_json(capsys.readouterr().err.strip())["duration_ms"] == 0.0
+
+
+def test_backfill_infinite_duration_is_clamped_to_zero():
+    rec = observability.log_log_epoch_backfill_event("rag_logs", 1, 1, 1, duration_ms=float("inf"))
+    assert rec["duration_ms"] == 0.0
 
 
 def test_error_outcome_duration_is_clamped_too():
@@ -251,8 +279,12 @@ def test_uptime_follows_the_monotonic_clock_started_at_stays_wall(monkeypatch):
 
 def test_ts_is_not_taken_from_the_patched_clock(clock):
     """``ts`` comes from ``datetime.now`` (wall clock), not from the clock used
-    for durations: with the fake clocks at 1970 / 0, ``ts`` is still today."""
+    for durations: with the fake clocks at 1970 / 0, ``ts`` is still "now"."""
     clock.wall, clock.perf = 0.0, 0.0
+    before = datetime.now(timezone.utc)
     rec = observability.log_tool_call_event("a", {}, 0.0, 1, duration_ms=1.0)
-    assert not rec["ts"].startswith("1970")
-    assert rec["ts"][:4] == str(datetime.now(timezone.utc).year)
+    after = datetime.now(timezone.utc)
+
+    ts = datetime.strptime(rec["ts"], "%Y-%m-%dT%H:%M:%S.%fZ").replace(tzinfo=timezone.utc)
+    # ``ts`` is truncated to milliseconds, so compare against ``before`` truncated too.
+    assert before.replace(microsecond=before.microsecond // 1000 * 1000) <= ts <= after

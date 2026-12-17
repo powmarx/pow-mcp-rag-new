@@ -12,6 +12,7 @@ propagate.
 """
 
 import errno
+import io
 import json
 import sys
 import time
@@ -57,10 +58,10 @@ class _RaisingStream:
 
     def __init__(self, exc: BaseException):
         self.exc = exc
-        self.attempts = 0
+        self.attempted: list[str] = []
 
     def write(self, text):
-        self.attempts += 1
+        self.attempted.append(text)
         raise self.exc
 
     def flush(self):
@@ -159,8 +160,11 @@ def test_fully_broken_stderr_attempts_the_warning_only_once(monkeypatch):
     for _ in range(5):
         log_tool_call("a", {}, time.time(), 1)
 
-    # 5 event lines + 1 warning attempt; no retry of the warning per call.
-    assert stream.attempts == 6
+    # Each event line is attempted; the warning only once, not once per call.
+    # (Counted by content, not by number of write() calls, which is a detail
+    # of how print() splits its output.)
+    assert len([t for t in stream.attempted if t.startswith("{")]) == 5
+    assert len([t for t in stream.attempted if t.startswith(WARNING_PREFIX)]) == 1
     assert _tool_calls_total() == 5
 
 
@@ -441,6 +445,47 @@ def test_each_failure_kind_is_reported_separately(log_file, monkeypatch, capsys)
     assert len(warnings) == 2, warnings
     assert any("counters" in w for w in warnings)
     assert any("serialise" in w for w in warnings)
+
+
+def test_rejected_record_and_failing_counters_are_reported_separately(monkeypatch, capsys):
+    """Two different counter problems: the first must not silence the second."""
+    observability.emit("tool_call", "m", tool="x", duration_ms="abc", result_count=1, outcome="ok")
+    _break_ingest(monkeypatch, RuntimeError("boom"))
+    log_tool_call("a", {}, time.time(), 1)
+
+    warnings = _warnings(_stderr_lines(capsys))
+    assert len(warnings) == 2, warnings
+    assert "counters skipped a tool_call event" in warnings[0]
+    assert "cannot update the in-process counters" in warnings[1]
+
+
+def _real_stderr_like() -> io.TextIOWrapper:
+    """What Python gives a process as stderr: UTF-8 (here) with
+    errors="backslashreplace". pytest's capture stream is strict instead."""
+    return io.TextIOWrapper(io.BytesIO(), encoding="utf-8", errors="backslashreplace", write_through=True)
+
+
+def test_lone_surrogate_in_params_is_written_to_the_file(log_file, monkeypatch):
+    """A JSON string may carry a lone surrogate escape (``"\\ud800"``); the
+    file sink writes it escaped instead of dropping the event."""
+    stream = _real_stderr_like()
+    monkeypatch.setattr(sys, "stderr", stream)
+    query = json.loads('"abc\\ud800"')
+    assert query == "abc\ud800"
+
+    assert ToolCall("search_docs", {"query": query}).ok(1, "text") == "text"
+    assert ToolCall("list_projects", {}).ok(1, "t") == "t"
+
+    stderr_text = stream.buffer.getvalue().decode("utf-8")
+    assert WARNING_PREFIX not in stderr_text, stderr_text
+    recs = _file_records(log_file)
+    assert [r["tool"] for r in recs] == ["search_docs", "list_projects"]
+    assert recs[0]["params"]["query"] == query, "the escape round-trips"
+    assert log_file.read_text(encoding="utf-8").splitlines() == stderr_text.splitlines(), \
+        "file and stderr carry the same line"
+
+    snap = observability.aggregate_events_from_log(log_file)
+    assert (snap["file"]["lines_parsed"], snap["file"]["lines_skipped"]) == (2, 0)
 
 
 def test_configure_rearms_the_warnings(monkeypatch, capsys):

@@ -103,7 +103,7 @@ MAX_ERROR_CHARS = 500
 _configured_path: Path | None = None
 _file_lock = threading.Lock()
 # Failure kinds already reported by ``_warn_once`` ("file", "stderr",
-# "counters", "serialise", "event:<helper>").
+# "counters", "counters-rejected", "serialise", "event:<helper>").
 _warned: set[str] = set()
 _warned_lock = threading.Lock()
 
@@ -303,7 +303,11 @@ def _write_file_line(line: str) -> None:
             return
         with _file_lock:
             path.parent.mkdir(parents=True, exist_ok=True)
-            with open(path, "a", encoding="utf-8") as fh:
+            # errors="backslashreplace", like Python's own stderr: a lone
+            # surrogate (valid in a JSON string escape, e.g. from a client)
+            # is written as "\udXXXX", which is again a valid JSON escape,
+            # instead of failing the whole line.
+            with open(path, "a", encoding="utf-8", errors="backslashreplace") as fh:
                 fh.write(line + "\n")
     except Exception as e:
         _warn_once(
@@ -328,7 +332,7 @@ def emit(event: str, message: str, level: str = "INFO", **fields: Any) -> dict[s
     try:
         if not _counters.ingest(record) and event in _COUNTED_EVENTS:
             _warn_once(
-                "counters",
+                "counters-rejected",
                 f"counters skipped a {event} event ({_invalid_reason(record)}); "
                 "get_metrics may undercount, events are still written",
             )
@@ -364,19 +368,25 @@ def _sanitize_params(params: dict[str, Any]) -> dict[str, Any]:
 
 
 def _elapsed_ms(start_time: float | None, duration_ms: float | None) -> float:
-    """Event duration in ms, one decimal, never negative (and never -0.0).
+    """Event duration in ms, one decimal, finite, never negative (and never
+    -0.0).
 
     ``duration_ms`` is the preferred input: measured by the caller with
     ``time.perf_counter()`` (monotonic). ``start_time`` is the legacy
     ``time.time()`` start, kept for compatibility; a wall-clock step during
-    the call could make it negative, hence the clamp. NaN also becomes 0.0.
+    the call could make it negative, hence the clamp. NaN and +/-infinity
+    also become 0.0, so the line stays standard JSON and the counters accept
+    it.
     """
     if duration_ms is None:
         if start_time is None:
             raise TypeError("either start_time or duration_ms is required")
         duration_ms = (time.time() - start_time) * 1000
-    # max(0.0, x) returns 0.0 for NaN and for -0.0 (first argument wins ties).
-    return max(0.0, round(float(duration_ms), 1))
+    value = round(float(duration_ms), 1)
+    if not math.isfinite(value):
+        return 0.0
+    # max(0.0, x) returns 0.0 for -0.0 (first argument wins ties).
+    return max(0.0, value)
 
 
 def _format_params(params: dict[str, Any]) -> str:

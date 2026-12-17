@@ -172,6 +172,27 @@ def test_sample_report_events_line_matches_the_real_output(doc_name, tmp_path):
     assert events_line in text
 
 
+def test_observability_doc_states_only_the_portable_clock_guarantee():
+    doc = _doc()
+    assert "VM resume" not in doc, "platform-dependent: not guaranteed"
+    assert "an NTP correction or a manual clock change cannot make it negative or inflate it" in doc
+    assert "suspended is included depends on the platform" in doc
+
+
+def test_observability_doc_says_unprintable_values_do_not_warn():
+    doc = _doc()
+    assert "`\"<unprintable TypeName>\"` without a warning" in doc
+
+
+def test_hardening_plan_status_reflects_implementation():
+    text = (_REPO_ROOT / "doc" / "specifications" / "observability-hardening" / "plan.md").read_text(encoding="utf-8")
+    assert "nothing implemented" not in text
+    assert "P0-1, P1-1 and P1-2 implemented" in text
+    for heading in ("### P0-1.", "### P1-1.", "### P1-2."):
+        (line,) = [ln for ln in text.splitlines() if ln.startswith(heading)]
+        assert line.endswith("[implemented]"), line
+
+
 def test_tools_guide_documents_get_metrics_tool():
     text = (_REPO_ROOT / "doc" / "TOOLS_GUIDE.md").read_text(encoding="utf-8")
     assert "| 20 | [`get_metrics`]" in text

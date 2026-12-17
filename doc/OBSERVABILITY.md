@@ -50,13 +50,15 @@ If the file cannot be written (read-only volume, permissions), one
 stderr only. Logging never breaks a tool call or an indexing run.
 
 The same applies to the other steps of writing an event: if stderr cannot be written (for
-example, the client closed the pipe), the in-process counters fail, or a parameter cannot be
-serialised, the first failure of each kind prints one `[observability] WARNING: ...` line and the
-other steps carry on. A failing stderr still updates the counters and the file. If `params` cannot
-be serialised (a circular reference or a non-string key, for example), it is still written as a
+example, the client closed the pipe), the in-process counters fail, or `params` cannot be
+serialised (a circular reference or a non-string key, for example), the first failure of each kind
+prints one `[observability] WARNING: ...` line and the other steps carry on. A failing stderr still
+updates the counters and the file. When `params` cannot be serialised, it is still written as a
 JSON object: only the key or value that cannot be serialised is written as text (`"<circular>"`,
-`"(1, 2)"`, ...). An embedding error is always re-raised
-unchanged. If stderr itself is the broken sink, its warning is usually lost too.
+`"(1, 2)"`, ...). A value whose own text conversion fails is written as
+`"<unprintable TypeName>"` without a warning; the rest of the event is unchanged. An embedding
+error is always re-raised unchanged. If stderr itself is the broken sink, its warning is usually
+lost too.
 
 ---
 
@@ -87,7 +89,7 @@ their own name: `get_metrics` (deliberately not logged, see below), and `search_
 |---|---|---|
 | `tool` | string | Tool name, e.g. `search_docs` |
 | `params` | object | The parameters the tool received, **as received** (before trimming or clamping — a `top_k` of `500` is logged as `500` even though the tool clamps it to 20). `query` is truncated to 100 characters (`"..."` appended). |
-| `duration_ms` | float | Time from the tool's start to its return, one decimal. Measured with a monotonic clock, so a system clock change (NTP, manual, VM resume) cannot make it negative or inflate it; never below `0.0` |
+| `duration_ms` | float | Time from the tool's start to its return, one decimal, never below `0.0`. Measured with a monotonic clock, so an NTP correction or a manual clock change cannot make it negative or inflate it. Whether time the machine spends suspended is included depends on the platform |
 | `result_count` | int | Results / chunks / files the tool reported (meaning is tool-specific, e.g. hits for a search, chunks for `add_file`). Always `0` when `outcome` is `error`. Two tools under-report: `compare_projects` always reports `0` (its hits are in the two nested `search_docs` events), and an `index_log_file` run that is cancelled mid-file reports only the chunks of files that *completed* — the cancelled file's stored chunks appear in the result text but not in the count. |
 | `outcome` | string | `ok` — the tool returned an answer (possibly an empty one); `error` — the tool returned an error text to the client (invalid input, unknown project, ChromaDB call failed, …) |
 | `error` | string | **Only when `outcome` is `error`.** The exact text returned to the client, truncated to 500 characters (`"..."` appended). |
