@@ -58,3 +58,6 @@ Desktop.ini
 # pytest
 .pytest_cache/
 projects/
+
+# Local working notes
+/docs/
