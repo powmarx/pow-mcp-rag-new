@@ -5,6 +5,14 @@ structural pattern behind them.
 **Repo analysed:** `/workspace/pow-mcp-rag-new-main` (141 files, `pyproject.toml` version `1.2.1`).
 **Nothing in the repository was modified.** All new files live under `/workspace/analysis/`.
 
+> **Status update, 2026-12-18.** Three findings below no longer match the repository:
+> **C1** is fixed (the `server` volume in `docker-compose.yml` is the shared named volume and
+> `docker compose config` passes). **T1** is fixed (`config/` and `src/rag_mcp/data/` hold
+> identical copies of `config.template.yaml`, `server_info.json` and `detection_rules.json`).
+> **T2** is partly fixed: both templates now write `query_instruction: ""`, but the code default
+> in `EmbeddingConfig` is still the BGE prefix, so a `config.yaml` without the key still gets it.
+> The rest of the document is unchanged and describes the repository as analysed.
+
 ---
 
 ## 0. TL;DR
@@ -247,8 +255,8 @@ the ENV edited). Two silent failures remain:
   ("mixing embeddings from two models in one collection corrupts search results") — the code does
   not check it.
 * **Wrong query prefix.** `EmbeddingConfig.query_instruction` defaults to the BGE string
-  `"Represent this sentence for searching relevant passages: "`, and `config.template.yaml` never
-  writes the key (finding `T2`), so the default applies to *every* model. E5 wants `query: ` /
+  `"Represent this sentence for searching relevant passages: "`, and `config.template.yaml` did
+  not write the key when this was analysed (finding `T2`, see the status update at the top), so the default applies to *every* model. E5 wants `query: ` /
   `passage: `; nomic wants `search_query: ` / `search_document: `; GTE/MiniLM want none. Also, in
   sentence-transformers ≥3 a model can ship `default_prompt_name`, which ST applies to **every**
   `encode()` call (`base/model.py::_validate_prompts`) — that prefix then stacks on top of

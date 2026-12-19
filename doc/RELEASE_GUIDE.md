@@ -5,15 +5,16 @@ existing CI pipeline (`.github/workflows/release.yml`).
 
 ## 1. Files to update for a new version
 
-Both files below must be bumped **to the exact same version string** before
-tagging. The release workflow's `check-version` job compares the pushed tag
+The two version files below (`pyproject.toml` and `config/server_info.json`) must be bumped
+**to the exact same version string** before tagging. The release workflow's `check-version` job compares the pushed tag
 against `pyproject.toml`'s version with an exact string match (no
 normalization) — a mismatch fails the release before anything is published.
 
 | File | Field | Notes |
 |---|---|---|
 | `pyproject.toml` | `[project] version = "X.Y.Z"` | Source of truth checked by CI against the tag. |
-| `src/rag_mcp/data/server_info.json` | `"version": "X.Y.Z"` | Reported by the MCP server at runtime (`server_info["version"]`). Not checked by CI, but should stay in sync so the running server reports the correct version. |
+| `config/server_info.json` | `"version": "X.Y.Z"` | Reported by the MCP server at runtime (`server_info["version"]`). Not checked by CI. Edit this copy, then run `python scripts/sync_package_data.py`, which copies it to `src/rag_mcp/data/server_info.json` (the copy that ships in the wheel). Editing only the packaged copy lets the next sync overwrite it with the old version. |
+| `CHANGELOG.md` | `## [Unreleased]` | Rename the section to `## [X.Y.Z] - YYYY-MM-DD` and start a new empty `## [Unreleased]` above it. Not checked by CI. |
 
 Version must be valid [SemVer 2.0.0](https://semver.org) (`MAJOR.MINOR.PATCH`,
 optional `-prerelease`/`+build`), and must be strictly greater than the
