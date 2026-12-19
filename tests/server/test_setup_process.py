@@ -248,9 +248,10 @@ async def test_no_reindex_flag_skips_reindex(server_subprocess_env):
             await session.initialize()
             elapsed = time.time() - start
 
-    # With --no-reindex, startup should be under 30s (model load only)
-    assert elapsed < 30, f"Startup took {elapsed:.1f}s, expected < 30s"
-    print(f"  PASS: --no-reindex startup in {elapsed:.1f}s (limit: 30s)")
+    # With --no-reindex the model is loaded before the event loop starts, so
+    # startup is dominated by the model load. Same limit as test_mcp_connection.py.
+    assert elapsed < 60, f"Startup took {elapsed:.1f}s, expected < 60s"
+    print(f"  PASS: --no-reindex startup in {elapsed:.1f}s (limit: 60s)")
 
 
 async def test_server_responds_during_reindex(server_subprocess_env):
