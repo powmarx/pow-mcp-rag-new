@@ -29,7 +29,7 @@ services:
     command: ["python", "server.py", "--no-reindex"]
     volumes:
       - ${PROJECTS_DIR:-./projects}:/projects:ro
-      - -rag-mcp-new-pip-data:/app/data
+      - rag-mcp-new-pip-data:/app/data
 
   # HTTP server for container-to-container clients (e.g. Odysseus).
   # Exposes Streamable HTTP MCP on http://localhost:8000/mcp (host) or
