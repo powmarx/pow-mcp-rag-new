@@ -6,7 +6,7 @@
 embedding:
   model: "BAAI/bge-m3"
   query_instruction: ""
-  
+
 # Cross-encoder reranking: reorders the top vector-search candidates using a
 # more accurate (but slower) model that scores the query and document jointly.
 # No reindex required — operates purely at query time on already-retrieved
@@ -79,10 +79,6 @@ index_extensions:
   - { ext: ".md",  type: documentation, description: "Markdown docs/specs" }
   - { ext: ".pdf", type: documentation, description: "PDF docs/specs" }
   - { ext: ".txt", type: documentation, description: "Text docs/specs" }
-  # Conf / scripting
-  - { ext: ".bat",  type: script,        description: "Installation, setup, copy" }
-  - { ext: ".sh",   type: script,        description: "Installation, setup, copy" }
-  - { ext: ".yaml", type: configuration, description: "COnfiguration for MCP, docker and stuff" }
 
 # Projects are populated automatically by setup.bat (or manually via --add-project)
 projects: []

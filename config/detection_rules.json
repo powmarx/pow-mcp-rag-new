@@ -27,7 +27,7 @@
   "stacks": {
     "cpp": {
       "markers": ["CMakeLists.txt", "*.vcxproj"],
-      "marker_dirs": [ "src"],
+      "marker_dirs": ["src"],
       "rules": [
         {
           "check_dir": ["src/include"],
