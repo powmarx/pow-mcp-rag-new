@@ -135,7 +135,9 @@ visible — an invalid query through `search_code` emits `search_docs` events wi
 `outcome: "error"` — just attributed to `search_docs`.
 
 An exception that escapes a tool body (rather than being turned into an error text) still emits
-nothing — it surfaces as an MCP protocol error to the client. This is the one remaining gap.
+nothing. The MCP SDK returns it to the client as an error result (`isError: true`, text
+`Error executing tool <name>: <message>`) and does not log it, so the server keeps no event, no
+counter and no traceback. This is the one remaining gap.
 
 ### `embed_failure` (level `ERROR`)
 

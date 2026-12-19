@@ -28,7 +28,7 @@ consequences:
 | 1 | `outcome` (+ `error`) on the `tool_call` event; `error_calls` / `errors` in the counters, snapshot, text report | `observability.py`, `tools/helpers.py`, `cli.py` (text only) |
 | 2 | Route every early return through a helper so all 75 paths emit `outcome="error"`; reclassify the 4 misreported ones | `tools/search.py`, `tools/documents.py`, `tools/management.py`, `tools/logs.py` |
 | 3 | Docs + bundled copy + doc tests | `doc/OBSERVABILITY.md`, `doc/CLI_REFERENCE.md`, `doc/TOOLS_GUIDE.md`, `src/rag_mcp/data/docs/OBSERVABILITY.md`, module docstring |
-| 4 (optional, separable) | Exceptions that *escape* a tool body (today: MCP error to the client, no event) | `tools/helpers.py`, the four tool modules' `register()` |
+| 4 (optional, separable) | Exceptions that *escape* a tool body (today: an error result to the client, no event, no server log) | `tools/helpers.py`, the four tool modules' `register()` |
 
 Out of scope (called out so they are not accidentally picked up): nested events
 (`find_function` / `search_code` / `compare_projects` call `_search_docs_sync`, which emits its
@@ -311,7 +311,7 @@ fails otherwise.
 ## Part 4 (optional) — exceptions that escape a tool body
 
 Today an uncaught exception (e.g. `collection.get` in `get_document`, `ensure_model_loaded()` in
-`add_file`) becomes an MCP protocol error and emits nothing — a gap of the same kind, just
+`add_file`) becomes an error result for the client (`isError: true`) and emits nothing — a gap of the same kind, just
 rarer. Proposed, separable from Parts 1–3:
 
 - `helpers.guard_tool(tool_name)` decorator applied to each sync body in `register()`: on
