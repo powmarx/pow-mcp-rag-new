@@ -48,6 +48,8 @@ Changes since 1.2.1 (2026-08-13).
   the JSON fields instead.
 - The chunker never splits a fenced code block that fits in `chunk_size`, and keeps Markdown
   (`#`) and underlined (RST and plain-text) headings with their section.
+- `sentence-transformers` is capped below 6. Version 6.0 is a new major release and has not been
+  tested with this project.
 
 ### Fixed
 
