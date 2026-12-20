@@ -257,8 +257,9 @@ contexts exactly like the existing `test_real_tool_call_site_emits_event`).
 
 5. **Existing suites as regression net**: `tests/mcp_tools/test_casepack_validation.py` already
    drives most of these returns through the real server context (casepacks in
-   `tests/cases/mcp_tools.validation.json`). No casepack changes needed; they must still pass,
-   which proves the returned texts are byte-for-byte unchanged. (Note: that package needs the
+   `tests/cases/mcp_tools.validation.json`). No casepack changes needed; they must still pass.
+   Passing does not prove the texts are byte-for-byte unchanged, because the casepack
+   assertions check parts of each text (see the compatibility summary). (Note: that package needs the
    `mcp`/`pydantic` pin from `requirements.txt`; it did not import in the sandbox used to write
    this plan — run it in the project venv.)
 
@@ -348,5 +349,7 @@ If you want Parts 1–3 only, nothing above depends on Part 4.
 - **Event schema**: additive (`outcome` always, `error` on failures). Existing `jq` recipes keep working.
 - **Counter JSON**: additive (`errors`, `error_calls`); `zero_result_calls` semantics narrowed (D4).
 - **Replay**: old files work (D5).
-- **Tool return texts**: unchanged byte-for-byte (casepack suite enforces).
+- **Tool return texts**: meant to stay unchanged byte-for-byte. The casepack suite does not
+  enforce that: its assertions check parts of each text (`contains`, `starts_with` and
+  similar). The exact pins are in `tests/observability/test_tool_call_outcomes.py`.
 - **Behavioural change to be aware of**: `params.top_k` logged as received, not clamped (D6).

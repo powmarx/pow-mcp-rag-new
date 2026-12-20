@@ -136,7 +136,10 @@ change]**. They need an explicit yes before implementation.
 ### P0-3. Failures are reported as empty, successful or client-error results [reproduced in part]
 
 Split in two on purpose: (a) adds visibility and changes nothing a client sees. (b) changes
-returned text and needs a decision.
+returned text and needs a decision. This item is the single owner of error reporting in search.
+Requirement 5 of the `docker-deploy-hardening` spec (`.kiro/specs/docker-deploy-hardening/`)
+states the observable behaviour and points here. Its Requirements 3 and 4 define the content of
+the stamp mismatch report and of the dimension diagnostic. This item delivers both.
 
 **What is wrong**
 
@@ -152,15 +155,36 @@ returned text and needs a decision.
   `search_hex_pattern` (`:330`, `:357`) and `find_variable` (`:437`, `:452`). In `search_logs`,
   the `get_collection` failure at `logs.py:324` is swallowed without being added to `errors`,
   unlike the query failure at `logs.py:408`, which is the local precedent for collecting them.
+  `errors` reaches the answer only when every collection failed (`logs.py:414-415`), as
+  `Error: search_logs failed for all collections.` followed by one `<proj>: <Type>: <msg>` line
+  per collection, with no truncation. A partial failure only prints to stderr (`logs.py:409`).
+  [read]
+- `list_projects` opens and counts every collection with no `try` (`documents.py:95-96`). One
+  broken collection makes the whole call raise. [read]
+- `list_collections()` is called outside any `try` in every search tool (`search.py:77`, `:262`,
+  `:322`, `:429`, `logs.py:316`). That failure escapes the tool. It belongs to P0-2 and is not
+  handled here.
 - `ChromaStore.get_collection` is `except (ValueError, Exception): return None`
-  (`chroma_store.py:52`). Any ChromaDB failure (locked, corrupt, unreachable remote) is returned
-  as "not found", so `search_docs(project="x")` answers `Error: Project 'x' not found` and the
-  event looks like a client-input error. There are 13 call sites in the tools
-  (`documents.py` 3, `logs.py` 1, `management.py` 6, `search.py` 3) and 5 in the indexing paths
-  (`indexer.py` 2, `_indexer.py` 2, `indexing_pipeline.py` 1). This also weakens decision D2
-  of `tool-call-outcome` ("nearly all client-input errors"): part of why that holds is this
-  masking. In chromadb 1.5.9 a missing collection raises `chromadb.errors.NotFoundError`, which
-  is **not** a `ValueError` [reproduced], so the code can catch exactly that.
+  (`chroma_store.py:52`), and `ChromaStore.delete_collection` has the same clause with `pass`
+  (`:60`). Any ChromaDB failure (locked, corrupt, unreachable remote) is returned as "not found",
+  so `search_docs(project="x")` answers `Error: Project 'x' not found` and the event looks like a
+  client-input error. There are 13 `get_collection` call sites in the tools (`documents.py` 3,
+  `logs.py` 1, `management.py` 6, `search.py` 3) and 5 in the indexing paths (`indexer.py` 2,
+  `_indexer.py` 2, `indexing_pipeline.py` 1). This also weakens decision D2 of
+  `tool-call-outcome` ("nearly all client-input errors"): part of why that holds is this masking.
+  In chromadb 1.5.9 a missing name raises `chromadb.errors.NotFoundError` from both
+  `client.get_collection` and `client.delete_collection`, and `NotFoundError` is **not** a
+  `ValueError` [reproduced], so the code can catch exactly that.
+- What chromadb 1.5.9 raises during a search [reproduced]:
+  - A query vector of the wrong length raises `chromadb.errors.InvalidArgumentError` with
+    `Collection expecting embedding with dimension of N, got M`. It is not a `ValueError`.
+  - A bad `where` clause raises the same type, with `Invalid where clause`.
+  - A collection deleted between listing and use raises `NotFoundError` from `query`, `get` and
+    `count`, with `Collection [<uuid>] does not exist`.
+  - `InvalidCollectionException` does not exist. `InvalidDimensionException` exists but is
+    raised only by the Python segment implementation (`chromadb/api/segment.py:1050`,
+    `segment/impl/vector/local_hnsw.py:230`). The local client goes through
+    `chromadb/api/rust.py` and raised `InvalidArgumentError` instead.
 - Nested results are judged by text. `find_function` and `search_code` test the text returned
   by `_search_docs_sync` for the substring `"No results"` (`search.py:209-214`, `:248`, `:257`).
   An error text does not contain it, so it is kept as if it were results:
@@ -173,46 +197,165 @@ returned text and needs a decision.
     from the answer. [read]
   - `compare_projects` embeds both inner texts and always returns `call.ok(0, ...)`
     (`documents.py:286`). [read]
-- Reranker failure: `print(..., file=__import__("sys").stderr)` (`search.py:137`). Free text,
-  not counted. A permanently broken reranker silently degrades ranking for every query.
+- Reranker failure: `print(..., file=__import__("sys").stderr)` (`search.py:137`) with the full
+  `str(e)`, not truncated. Free text, not counted. A permanently broken reranker silently
+  degrades ranking for every query.
 
 **(a) Visibility, no client-visible change**
 
-1. New event `search_degraded`, level `WARNING`: `tool`, `stage` (`get_collection` |
-   `collection_query` | `rerank`), `collection`, `error_type`, `error`. Emit it from each
-   swallowed `except`. The `continue` and fallback behaviour stays. This item introduces
+1. **One collector.** `SearchDiagnostics` is created once per tool invocation by the outermost
+   tool body: `_search_docs_sync` when `search_docs` or `search_specs` call it, and
+   `_search_code_sync`, `_find_function_sync`, `_compare_projects_sync`, `search_hex_pattern`,
+   `find_variable` and `_search_logs_sync`. The owner passes it explicitly to every nested
+   `_search_docs_sync` call, through a new optional `diagnostics` parameter.
+   `_search_docs_sync` creates its own collector only when it gets none. There is no second
+   `ContextVar` for search state. `_search_code_sync` creates a collector but no `ToolCall`, so
+   it stays pure delegation for the static guard (`test_tool_call_outcomes.py:838-840`).
+2. **`record(stage, collection, exc)`** is idempotent on `(stage, collection)`. The first record
+   of a key emits one new event, `search_degraded`, level `WARNING`, with `tool`, `stage`,
+   `collection`, `error_type` and `error`. `error` is cut to `MAX_ERROR_CHARS` (500,
+   `observability.py:101`). A repeated key emits nothing. Every record, first or repeated, sets
+   `degraded` on the current `ToolCall` through the context var of P0-2. This item introduces
    `WARNING` as an event level (`emit()` already accepts any level string). P2-7 adds level
    filtering later.
-2. `degraded_calls` counter per tool: calls that finished `ok` but had at least one failed
-   stage, or a nested implementation that returned an error (`find_function`,
-   `compare_projects`, `search_code`). The `ToolCall` carries a `degraded` flag, set through
-   the context var of P0-2.
-3. Add the `get_collection` failure at `logs.py:324` to `errors`, like `logs.py:408`. **Check
-   first:** if `errors` is shown in the `search_logs` answer, this changes the text and
-   belongs in (b).
+3. **Stages.** The existing names stay: `get_collection` (opening a collection),
+   `collection_query` (a vector query) and `rerank`. Two are new:
+   - `get`: a text-only `collection.get(...)`. That is `find_function` (`search.py:273`),
+     `search_hex_pattern` (`:353`), `find_variable` (`:448`) and the filter-only path of
+     `search_logs` (`logs.py:385`). `find_function` opens and reads in one `try`
+     (`search.py:271-283`), so that `try` is split to tell `get_collection` from `get`.
+   - `stamp`: a collection that the stamp verdict of `docker-deploy-hardening` Requirements 1-4
+     rejected before any query was sent. The event carries the verdict `reason` (for example
+     `model_id_mismatch`) in place of `error_type`. Nothing records this stage until that
+     spec's stamp code exists.
+
+   In `search_logs` one `try` (`logs.py:347-411`) also covers `_ensure_epoch_fields` and the
+   query encoding. Their failures are recorded under the stage of that path, `collection_query`
+   or `get`.
+4. **Classifier.** It picks the wording only. It never decides whether a failure is recorded or
+   reported.
+   - Dimension mismatch: `chromadb.errors.InvalidArgumentError` whose message matches
+     `expecting embedding with dimension of (\d+), got (\d+)`. The wording names the stored
+     dimension N, the configured dimension and the reset command, as `docker-deploy-hardening`
+     R4.9 defines.
+   - `NotFoundError` from a collection that was already listed or opened: `OTHER`, worded
+     "collection removed during the query".
+   - Everything else is `OTHER`, worded `<Type>: <message>`.
+
+   A bad `where` clause also raises `InvalidArgumentError`, so the classifier never matches on
+   the type alone.
+5. **Swallow sites.** Each `except Exception: continue` records before it continues:
+   `search.py:82`, `:101`, `:282`, `:330`, `:357`, `:437`, `:452` and `logs.py:324`, `:408`.
+   `search_hex_pattern` tries up to six variants per collection (`search.py:338-357`), and
+   idempotency keeps that to one event per collection. The reranker failure at `search.py:137`
+   records stage `rerank`. The free-text print there is kept, so the stderr text people grep for
+   does not change. Nothing pins it: `git grep "Reranking failed"` finds only `search.py:137`.
+6. **Mixed tools.** Success is counted per collection, over any vector query or text `get` that
+   returned without error. Opening a collection is not a success. Each failed operation is
+   recorded with its own stage. `find_function` can fail the vector query of a collection and
+   succeed the text `get` on the same collection. That collection then counts as succeeded and
+   still has one `collection_query` record.
+7. **`degraded_calls`** counter per tool: calls that finished `ok` with `degraded` set, either by
+   a record or because a nested implementation returned an error (`find_function`,
+   `compare_projects`, `search_code`). `search_code` emits no event of its own
+   (`test_tool_call_outcomes.py:814-830`), so its records count on the nested `search_docs`
+   calls.
+8. **`search_logs`.** The open failure at `logs.py:324` is recorded with stage `get_collection`
+   and is **not** added to `errors`. Adding it would change the all-failed answer of
+   `logs.py:414-415` and break its test `len(errors) == len(collections_to_search)`. That
+   change is item 1 of (b).
+9. **`compare_projects`** creates the collector and passes it to both `_search_docs_sync` calls
+   (`documents.py:271-272`). **`list_projects`** gets no collector in (a). Its unguarded calls
+   (`documents.py:95-96`) raise, and P0-2 reports that.
+10. **`list_collections()` failures** (`search.py:77`, `:262`, `:322`, `:429`, `logs.py:316`)
+    are not recorded here. They escape the tool and are left to P0-2.
 
 **(b) Behaviour change [contract change]**
 
-1. If **all** targeted collections failed, return `call.error(...)` with a text that says so,
-   instead of `No results found` or "No indexed collections found".
-2. Narrow `ChromaStore.get_collection` to `NotFoundError`. Other exceptions then propagate to
-   the P0-2 guard, so this needs P0-2 first. It changes the text a client gets from a broken
-   ChromaDB at the 13 tool call sites ("not found" becomes the FastMCP error text).
-3. Return a structured `(count, text)` from `_search_docs_sync` to its nested callers, so
-   `find_function`, `search_code` and `compare_projects` stop embedding and repeating error
-   texts and stop testing for a substring.
+1. **Every target failed.** The tool returns
+   `call.error("Error: <tool> failed for all collections.\n<collection>: <Type>: <message>")`,
+   with the message cut to 500 characters. There is one line per collection that has a record.
+   A collection with records in two stages gets one line, from its first record. `<tool>` is
+   the name the client called. `search_specs` passes its name to `_search_docs_sync` for the
+   text only, and its event stays `search_docs` (`test_tool_call_outcomes.py:814-830`). This is
+   the `logs.py:415` format. `search_logs` gains the 500-character cut, and its open failures from
+   `logs.py:324` join `errors`. The classifier wording of (a)4 replaces `<Type>: <message>` for a
+   dimension mismatch and for a removed collection. A stamp-rejected collection gets the
+   mismatch report of `docker-deploy-hardening` R3.1 as its line. This text replaces
+   `No results found` and, when collections were listed but none could be opened,
+   "No indexed collections found". An empty listing still returns "No indexed collections
+   found". The new text starts with `Error:`, so the set pinned at
+   `test_tool_call_outcomes.py:808` does not change.
+2. **Narrow `ChromaStore.get_collection` and `ChromaStore.delete_collection`**
+   (`chroma_store.py:52`, `:60`) to `chromadb.errors.NotFoundError`. Both raise it for a missing
+   name [reproduced]. Other exceptions propagate. The search tools catch them on the
+   named-project path and record stage `get_collection`. The remaining callers rely on the P0-2
+   guard, so this needs P0-2 first. It changes the text a client gets from a broken ChromaDB at
+   the 13 tool call sites ("not found" becomes the FastMCP error text). Two management tools
+   change too when `delete_collection` raises:
+   - `remove_project` catches the error at `management.py:607-608`, prints
+     `[remove_project] Error deleting collection: ...`, still marks the project removed and
+     still reports the chunk count read at `:605`. Today the failure is silent.
+   - `clear_project_index` returns `Error deleting collection: ...` from `management.py:657-658`.
+     Today it reports the index as cleared.
 
-Tool return texts are pinned by the casepacks in `tests/mcp_tools` ("tool return texts
-unchanged byte-for-byte" in the `tool-call-outcome` plan). Do (b) as a separate PR from (a).
+   The Indexer reset at `indexing_pipeline.py:73` also calls `delete_collection`.
+   `docker-deploy-hardening` task 3.5 replaces that call with `reset_collection()`, which turns
+   any failure into `CollectionDeleteError`.
+3. **Structured nested result.** `_search_docs_sync` returns `(count, text, diagnostics)` to its
+   nested callers, so `find_function`, `search_code` and `compare_projects` stop embedding and
+   repeating error texts and stop testing for a substring. `compare_projects` keeps
+   `result_count` 0 (see the pins below). Changing it is not part of this item.
+4. **Partial failure.** When at least one target succeeded, the outcome stays `ok` and the
+   answer is the current text, including the no-results text, plus one appended line per
+   collection that has a record, in the format of item 1. A collection that also succeeded in
+   another operation ((a) item 6) gets its line too. The reranker never adds a line to the
+   answer.
+5. **`list_projects`** catches the failure of `get_collection` and `count`
+   (`documents.py:95-96`) per collection, records it as stage `get_collection`, lists the other
+   projects and appends one line per failed collection. If every collection failed, item 1
+   applies.
 
-- **Done when (a):** one of two collections raising yields `ok` plus one `search_degraded`
-  event and `degraded_calls == 1`. A raising `rerank` yields `search_degraded(stage="rerank")`
-  and the vector-search order. `find_function` with an unknown project yields
-  `degraded_calls == 1` for `find_function`. Returned texts are unchanged.
-- **Done when (b):** all collections raising yields `outcome="error"` with the new text. A
-  ChromaDB error other than `NotFoundError` in `get_collection` is no longer reported as "not
-  found". `find_function("Foo", project="nope")` and `search_code("")` return one error text,
-  with `outcome="error"`.
+**Pinned texts.** The `tool-call-outcome` plan said that the casepack suite keeps tool texts
+byte-for-byte. That was wrong and was corrected there on 2026-12-18. Casepack assertions are
+partial: `contains`, `not_contains`, `contains_any`, `equals`, `starts_with`,
+`not_starts_with`, `regex`, `length_equals`, `length_gte` and `length_lte`
+(`ALLOWED_ASSERTIONS`, `tests/runners/casepacks.py:20-31`). The strict pins are in
+`tests/observability/test_tool_call_outcomes.py`:
+
+- `:808` fixes the set of error texts that do not start with "Error". New failure texts must
+  start with `Error:`.
+- `:768-782` pins `compare_projects` at `result_count` 0 and `zero_result_calls` 1 when both
+  nested searches hit.
+- `:814-830` asserts that `search_specs` and `search_code` emit no event of their own.
+- `:838-840` allowlists `_search_code_sync` as pure delegation in the static guard.
+- `:286-287`, with `tests/log/test_search_logs_time_range.py:302-304`, pins the `search_logs`
+  all-failed text.
+
+The casepack `compare-projects-missing-project` (`tests/cases/mcp_tools.integration.json:104-117`,
+loaded by `tests/mcp_tools/test_mcp_tools.py:26`) asserts `PROJECT A`, `PROJECT B` and one of
+`not found` or `Error`. Update it together with (b). Do (b) as a separate PR from (a).
+
+- **Done when (a):** one of two collections raising in `collection.query` yields `ok`, one
+  `search_degraded(stage="collection_query")` event and `degraded_calls == 1`. A raising
+  `rerank` yields `search_degraded(stage="rerank")`, the vector-search order and the unchanged
+  stderr line. A collection whose `get` raises for every `search_hex_pattern` variant yields one
+  `search_degraded(stage="get")` event. The nested calls of `search_code` and `find_function`
+  share one collector and emit one event per `(stage, collection)`. A dimension-mismatch
+  `InvalidArgumentError` and an `Invalid where clause` one get different wordings. `error` in
+  the event is at most 500 characters. `find_function` with an unknown project yields
+  `degraded_calls == 1` for `find_function`. Returned texts are unchanged, and the pins above
+  pass unchanged.
+- **Done when (b):** every collection raising yields `outcome="error"` and a text that starts
+  with `Error: <tool> failed for all collections.` for `search_docs`, `search_specs`,
+  `search_code`, `find_function`, `search_hex_pattern`, `find_variable`, `search_logs`,
+  `compare_projects` and `list_projects`. One of two collections raising yields `ok` and one
+  appended line. A raising reranker adds no line. `find_function` whose vector query fails while
+  its text `get` succeeds on the same collection returns `ok` with one appended line. A ChromaDB
+  error other than `NotFoundError` in `get_collection` is no longer reported as "not found", and
+  `clear_project_index` reports a failed delete as an error. `find_function("Foo",
+  project="nope")` and `search_code("")` return one error text, with `outcome="error"`. The pins
+  above pass, with the casepack updated.
 - **Effort:** (a) M, (b) M.
 
 ### P0-4. A stderr pipe that nobody reads hangs the server [reproduced]
@@ -410,8 +553,8 @@ that quote them (for example `test_embed_failure_log.py:223` asserts
 | 1 | P0-1, P1-1, P1-2 | **Done.** |
 | 2 | P0-4 (1) | The stderr switch. Small and independent. Document it in `doc/OBSERVABILITY.md` and the bundled copy. |
 | 3 | P0-2 | Adds the `ContextVar` current-call mechanism, `error_type` and `unhandled_calls`. Rewrite the escaped-exception paragraph of `doc/OBSERVABILITY.md` ("This is the one remaining gap") and its bundled copy (via `scripts/sync_package_data.py`, `test_docs.py` checks that they match). Update the `tool-call-outcome` plan status and its pinned test. |
-| 4 | P0-3 (a) | Reuses step 3's context var for `degraded`. Introduces the `WARNING` level. |
-| 5 | P0-3 (b) | Separate PR. Needs the contract decision, casepack updates and step 3. |
+| 4 | P0-3 (a) | Reuses step 3's context var for `degraded`. Introduces the `WARNING` level and the `SearchDiagnostics` collector. The `stamp` stage is wired once the `docker-deploy-hardening` stamp code exists. |
+| 5 | P0-3 (b) | Separate PR. Needs the contract decision, step 3, and the updates to the pinned tests and the casepack listed in P0-3. `docker-deploy-hardening` Requirement 5 is checked against it. |
 | 6 | P0-4 (2) | The stderr writer thread and `dropped_events`. |
 | 7 | P3-4, then P1-3 and P1-4 | P1-3 changes a documented contract and one test. P1-4 adds envelope fields. |
 | 8 | P2 | Independent of each other except P2-4, which needs step 3. P2-2 first. |
@@ -438,7 +581,10 @@ that quote them (for example `test_embed_failure_log.py:223` asserts
 - Whether Kiro and VS Code always drain the server's stderr (P0-4). The hang was reproduced on
   Windows only.
 - That FastMCP builds a correct schema from a wrapped registered function (P0-2).
-- Whether the `errors` list of `search_logs` reaches the answer text (P0-3(a) item 3).
+- The error type and message a remote ChromaDB server (`mode: remote`, `chroma_store.py:29`)
+  gives for a dimension mismatch (P0-3). `chromadb/errors.py:177` maps the HTTP error name
+  `InvalidDimension` to `InvalidDimensionException`, which the classifier of P0-3(a) would word
+  as `OTHER`.
 - `compare_projects` embedding inner errors, and a chunk containing "No results" dropping half
   of a `search_code` answer (P0-3): read only.
 - Windows concurrent writes (P3-7) and the cost of the per-event file open (P3-5).
@@ -488,3 +634,22 @@ Against the code after step 1. No IDs were renumbered. P0-4 is new.
 | P2-8: added the `_warn_once` lines. | Added by step 1. |
 | Baseline 378 passed, delivery order rewritten. | Step 1 is done. |
 | `doc/OBSERVABILITY.md` and `tool-call-outcome` wording and the `docker-compose.yml` volume fixed. | Requested after this pass. The compose error was worse than first read: it broke every compose command. |
+
+### Fourth pass, 2026-12-18
+
+P0-3 only, against the code at commit `0f88b2e` and chromadb 1.5.9. No IDs were renumbered.
+
+| Change | Reason |
+|---|---|
+| P0-3 is the single owner of error reporting in search. Requirement 5 of `docker-deploy-hardening` now states only observable behaviour and points here. | Approved decision. The spec had designed a second collector, classifier and response format for the same sites. |
+| (a): one `SearchDiagnostics` collector per invocation, created by the outermost tool body and passed explicitly. `record()` is idempotent on `(stage, collection)`, emits `search_degraded` and sets `degraded`. | Merges the spec collector with this item's event. A second `ContextVar` for search state is not needed. |
+| (a): new stages `get` and `stamp`. The names `get_collection`, `collection_query` and `rerank` are kept. | Text-only `collection.get` and stamp rejections had no stage. |
+| (a): the classifier matches the dimension message on `InvalidArgumentError`, words a removed collection on its own, and calls the rest `OTHER`. | Reproduced in chromadb 1.5.9: a dimension mismatch and a bad `where` clause both raise `InvalidArgumentError`, a removed collection raises `NotFoundError`, and `InvalidCollectionException` does not exist. |
+| Covered tools: `search_logs`, `compare_projects` and `list_projects` added. `list_collections()` failures left to P0-2. | Read at `logs.py:324`, `documents.py:286` and `documents.py:95-96`. |
+| (a): success counted per collection over any operation. | `find_function` can fail the vector query and succeed the text `get` on the same collection. |
+| (a) item 3 resolved: the `logs.py:324` failure joins `errors` only in (b). Removed from "Not verified". | `errors` reaches the answer when every collection failed (`logs.py:414-415`). |
+| (b): one all-failed text in the `logs.py:415` format with a 500-character cut. A partial failure appends one line per failed collection. The reranker never adds a line. | That format is already pinned by two tests and starts with `Error:`, as `test_tool_call_outcomes.py:808` requires. |
+| (b): the narrowing covers `delete_collection` too. The changes to `remove_project` and `clear_project_index` are stated. | Same clause at `chroma_store.py:60`. A missing name raises `NotFoundError` for both calls. |
+| "Tool return texts are pinned by the casepacks byte-for-byte" replaced by the list of partial assertions and strict pins. | `ALLOWED_ASSERTIONS` holds only partial checks. The strict pins are in `test_tool_call_outcomes.py`. The casepack is in `tests/cases/`, not `tests/mcp_tools/`. |
+| Rerank: `search_degraded` added in (a), the free-text print kept. | Nothing pins the print. Keeping it avoids changing stderr text that people grep for. |
+| "Not verified": added the remote-mode dimension error. | `chromadb/errors.py:177` maps `InvalidDimension` from HTTP to another type. |
