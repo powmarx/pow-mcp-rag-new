@@ -14,6 +14,7 @@ from rich.console import Console
 
 from rag_mcp.chroma_store import ChromaStore
 from rag_mcp.chunker import Chunker, chunk_metadatas
+from rag_mcp.collection_stamp import StampGuardError, dimension_rejection
 from rag_mcp.config_loader import AppConfig, ProjectConfig, SourcePattern
 from rag_mcp.embedding_generator import EmbeddingGenerator
 from rag_mcp.file_reader import FileContent, FileReader
@@ -70,12 +71,16 @@ class IndexingPipeline:
 
         # Reset collection if requested
         if reset:
-            self.store.delete_collection(project.name)
+            # Observes the collection as absent before it is created again
+            # (spec docker-deploy-hardening R2.3). Raises CollectionDeleteError.
+            self.store.reset_collection(project.name)
             self.console.print(f"  [yellow]Collection reset[/yellow]")
 
         collection = self.store.get_or_create_collection(
             project.name, project.description
         )
+        # The stamp comparison, before any chunk is deleted or written (R2.7).
+        self.store.ensure_writable(collection)
 
         total_chunks = 0
         processed_files = 0
@@ -130,8 +135,10 @@ class IndexingPipeline:
                     collection, file_content, source, project.name
                 )
             except Exception as e:
-                # One bad file must not abort the whole project run. The
-                # file's previous chunks (if any) are left untouched.
+                # A stamp guard failure stops the project (R2.11). Any other
+                # error affects one file only, so it must not abort the run.
+                # The file's previous chunks (if any) are left untouched.
+                self._raise_if_guard_failure(collection, e)
                 print(
                     f"[reindex] {project.name}: failed to index "
                     f"{file_content.relative_path}: {type(e).__name__}: {e}",
@@ -161,6 +168,7 @@ class IndexingPipeline:
         collection = self.store.get_collection(project.name)
         if collection is None:
             return 0
+        self.store.ensure_writable(collection)
 
         indexed_files = self.store.get_all_indexed_files(collection)
         pruned = 0
@@ -334,7 +342,9 @@ class IndexingPipeline:
                 byte_offset=stored_offset,
             )
         except Exception as e:
-            # On parse/read error: retain previous offset, report error
+            # On parse/read error: retain previous offset, report error.
+            # A stamp guard failure stops the project instead (R2.11).
+            self._raise_if_guard_failure(collection, e)
             print(
                 f"WARNING: Error indexing log file '{file_content.relative_path}': {e}",
                 file=sys.stderr,
@@ -355,13 +365,24 @@ class IndexingPipeline:
                 collection, file_content.relative_path, new_offset
             )
         except Exception as e:
-            # Offset update failure: log error but don't rollback stored chunks
+            # Offset update failure: log error but don't rollback stored chunks.
+            # A stamp guard failure stops the project instead (R2.11).
+            self._raise_if_guard_failure(collection, e)
             print(
                 f"WARNING: Failed to update offset for '{file_content.relative_path}': {e}",
                 file=sys.stderr,
             )
 
         return chunks_created
+
+    def _raise_if_guard_failure(self, collection, exc: Exception) -> None:
+        """Re-raise a stamp guard failure past a per-file handler (R2.11), and
+        turn chromadb's dimension rejection into ``StampMismatchError``
+        (R2.14). Returns for any other exception."""
+        if isinstance(exc, StampGuardError):
+            raise exc
+        if dimension_rejection(exc) is not None:
+            raise self.store.as_stamp_error(collection, exc) from exc
 
     def _find_project_config(self, project_name: str) -> ProjectConfig | None:
         """Find a ProjectConfig by name from the app config.

@@ -24,11 +24,13 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent / "src"))
 
 from rich.console import Console
+from rich.markup import escape
 
 from rag_mcp import observability
 from rag_mcp.auto_detector import ProjectAutoDetector
 from rag_mcp.chroma_store import ChromaStore
 from rag_mcp.chunker import Chunker
+from rag_mcp.collection_stamp import StampGuardError, identity_of
 from rag_mcp.config_loader import ConfigLoader, ProjectConfig, SourcePattern
 from rag_mcp.embedding_generator import EmbeddingGenerator
 from rag_mcp.file_reader import FileReader
@@ -116,8 +118,8 @@ def main():
 
     console.print(f"[green]Model loaded:[/green] {config.embedding.model}\n")
 
-    # Connect to ChromaDB
-    store = ChromaStore(config.storage)
+    # Connect to ChromaDB. The model is already loaded, so the identity is available.
+    store = ChromaStore(config.storage, identity_provider=lambda: identity_of(embedding_gen))
     store.connect()
 
     # Create pipeline components
@@ -145,14 +147,47 @@ def main():
 
     # Run indexing
     total_chunks = 0
+    rejected: list[str] = []
     for project in projects:
-        if args.prune:
-            pipeline.prune_project(project)
+        try:
+            if args.prune:
+                pipeline.prune_project(project)
 
-        chunks = pipeline.index_project(project, reset=args.reset)
+            chunks = pipeline.index_project(project, reset=args.reset)
+        except StampGuardError as e:
+            # Stop this project, continue with the others, exit 1 at the end
+            # (spec docker-deploy-hardening R2.8, R2.9).
+            rejected.append(project.name)
+            console.print(f"[red]Rejected[/red] {project.name}: {escape(str(e))}", highlight=False)
+            continue
         total_chunks += chunks
 
+    if rejected:
+        console.print(
+            f"\n[bold red]Indexing finished with errors in {len(rejected)} project(s): "
+            f"{', '.join(rejected)}[/bold red]"
+        )
+        sys.exit(1)
     console.print(f"\n[bold green]Indexing complete! Total: {total_chunks} chunks[/bold green]")
+
+
+def _ensure_writable_or_exit(store, collection):
+    """The stamp comparison of the add-folder and add-pattern modes. A
+    rejection ends the run with status 1 before anything is written."""
+    try:
+        store.ensure_writable(collection)
+    except StampGuardError as e:
+        console.print(f"[red]Error:[/red] {escape(str(e))}", highlight=False)
+        sys.exit(1)
+
+
+def _exit_on_dimension_rejection(store, collection, exc):
+    """chromadb's dimension rejection on a write ends the run with status 1
+    and the R2.14 message. Returns for any other exception."""
+    mismatch = store.as_stamp_error(collection, exc)
+    if mismatch is not None:
+        console.print(f"[red]Error:[/red] {escape(str(mismatch))}", highlight=False)
+        sys.exit(1)
 
 
 def handle_list_projects(args):
@@ -299,12 +334,13 @@ def handle_add_folder(args):
     console.print("Loading embedding model...")
     embedding_gen.load()
 
-    store = ChromaStore(config.storage)
+    store = ChromaStore(config.storage, identity_provider=lambda: identity_of(embedding_gen))
     store.connect()
     collection = store.get_collection(args.project)
     if collection is None:
         console.print(f"[red]Error: Project '{args.project}' has no index. Run the indexer for it first.[/red]")
         sys.exit(1)
+    _ensure_writable_or_exit(store, collection)
 
     file_reader = FileReader(pdf_cache_dir=Path(config.storage.path) / "pdf_cache")
     chunker = Chunker(config.chunking)
@@ -333,7 +369,11 @@ def handle_add_folder(args):
             "project": args.project,
             "source_description": f"Manually added folder: {relative_dir_str}",
         }
-        store.upsert_chunks(collection, content.relative_path, chunk_texts, embeddings, metadata_base)
+        try:
+            store.upsert_chunks(collection, content.relative_path, chunk_texts, embeddings, metadata_base)
+        except Exception as e:
+            _exit_on_dimension_rejection(store, collection, e)
+            raise
         total_chunks += len(chunks)
         indexed_files += 1
 
@@ -410,12 +450,13 @@ def handle_add_pattern(args):
     console.print("Loading embedding model...")
     embedding_gen.load()
 
-    store = ChromaStore(config.storage)
+    store = ChromaStore(config.storage, identity_provider=lambda: identity_of(embedding_gen))
     store.connect()
     collection = store.get_collection(args.project)
     if collection is None:
         console.print(f"[red]Error: Project '{args.project}' has no index. Run the indexer for it first.[/red]")
         sys.exit(1)
+    _ensure_writable_or_exit(store, collection)
 
     file_reader = FileReader(pdf_cache_dir=Path(config.storage.path) / "pdf_cache")
     chunker = Chunker(config.chunking)
@@ -442,7 +483,11 @@ def handle_add_pattern(args):
             "project": args.project,
             "source_description": desc,
         }
-        store.upsert_chunks(collection, content.relative_path, chunk_texts, embeddings, metadata_base)
+        try:
+            store.upsert_chunks(collection, content.relative_path, chunk_texts, embeddings, metadata_base)
+        except Exception as e:
+            _exit_on_dimension_rejection(store, collection, e)
+            raise
         total_chunks += len(chunks)
         indexed_files += 1
 

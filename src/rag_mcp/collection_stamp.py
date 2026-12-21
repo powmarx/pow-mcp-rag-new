@@ -86,25 +86,12 @@ def identity_of(embedding_gen: Any) -> CollectionStamp:
     """The configured identity of a loaded ``EmbeddingGenerator`` (R1.9):
     model id, dimension of one produced vector, effective query instruction.
 
-    The dimension comes from ``get_embedding_dimension()`` of the loaded model
-    (sentence-transformers 5.x), and from one probe encoding when that returns
-    None. Raises ``RuntimeError`` when the model is not loaded.
+    The dimension comes from ``EmbeddingGenerator.embedding_dimension()``,
+    which raises ``RuntimeError`` when the model is not loaded.
     """
-    model = getattr(embedding_gen, "model", None)
-    if model is None:
-        raise RuntimeError("the embedding model must be loaded before its identity is read")
-    dim = None
-    get_dim = getattr(model, "get_embedding_dimension", None)
-    if callable(get_dim):
-        try:
-            dim = get_dim()
-        except Exception:
-            dim = None
-    if not isinstance(dim, int) or isinstance(dim, bool):
-        dim = len(embedding_gen.encode(["probe"])[0])
     return CollectionStamp(
         embedding_model=embedding_gen.model_name,
-        embedding_dim=dim,
+        embedding_dim=embedding_gen.embedding_dimension(),
         query_instruction=embedding_gen.query_instruction or "",
     )
 
@@ -228,3 +215,239 @@ def decide_read(
             return _decision("R1a", Verdict.REJECT, Reason.STORED_DIM_UNREADABLE)
         return _decision("R1", Verdict.ACCEPT, Reason.MATCH)
     return _stamped_rows(stamp, configured, "R")
+
+
+# ---------------------------------------------------------------------------
+# Messages (task 3.1). One formatter per message family, so the values a
+# criterion requires a message to name cannot drift between callers.
+# ---------------------------------------------------------------------------
+
+NOTHING_WRITTEN = "Nothing was written to it."
+
+
+def _describe_failure(exc: BaseException) -> str:
+    return f"{type(exc).__name__}: {str(exc).strip().rstrip('.')}"
+
+
+def format_reset_command(project_name: str) -> str:
+    """The reset reindex command for one project (R2.1, R2.2, R4.4, R8.8).
+    The only place this command is rendered."""
+    return f"rag-mcp index --reset --project {project_name}"
+
+
+def format_rebuild_hint(project_name: str) -> str:
+    return f"To rebuild it with the configured model, run: {format_reset_command(project_name)}"
+
+
+def describe_mismatch(
+    collection: str,
+    configured: CollectionStamp,
+    *,
+    stamped_model: str | None = None,
+    stamped_dim: int | None = None,
+    stored_dim: int | None = None,
+) -> str:
+    """One sentence naming the collection and the differing values.
+
+    ``stored_dim`` set: an unstamped collection whose stored vectors differ
+    (row W4). Otherwise the stamped values of rows W5-W7 / R2-R4. Callers add
+    what happened (nothing written, left out of a search) and the reset
+    command.
+    """
+    cfg = f"the configured model {configured.embedding_model!r} produces dimension {configured.embedding_dim}"
+    if stored_dim is not None:
+        return (
+            f"Collection '{collection}' has no embedding stamp and its stored vectors "
+            f"have dimension {stored_dim}, but {cfg}."
+        )
+    model_differs = stamped_model is not None and stamped_model != configured.embedding_model
+    dim_differs = stamped_dim is not None and stamped_dim != configured.embedding_dim
+    if model_differs and dim_differs:
+        return (
+            f"Collection '{collection}' was indexed with embedding model {stamped_model!r} "
+            f"(dimension {stamped_dim}), but the configured model is "
+            f"{configured.embedding_model!r} (dimension {configured.embedding_dim})."
+        )
+    if model_differs:
+        return (
+            f"Collection '{collection}' was indexed with embedding model {stamped_model!r}, "
+            f"but the configured model is {configured.embedding_model!r}."
+        )
+    return (
+        f"Collection '{collection}' was indexed with embedding dimension {stamped_dim}, "
+        f"but {cfg}."
+    )
+
+
+def describe_dimension_rejection(
+    collection: str, stored_dim: int, configured: CollectionStamp, operation: str = "write"
+) -> str:
+    """ChromaDB refused a vector of the wrong length (R2.14, R4.9). N, the
+    stored dimension, comes from the error message."""
+    return (
+        f"ChromaDB rejected a {operation} to collection '{collection}': its stored vectors "
+        f"have dimension {stored_dim}, but the configured model "
+        f"{configured.embedding_model!r} produces dimension {configured.embedding_dim}."
+    )
+
+
+def describe_unreadable_dim(collection: str, stored_dim: int) -> str:
+    """Rows W2a and R1a (R4.10). Names the collection and the out-of-range
+    value and deliberately no reset command: a reset does not repair an
+    unreadable store."""
+    return (
+        f"Collection '{collection}' has no embedding stamp and its stored vectors have "
+        f"dimension {stored_dim}, outside the valid range {MIN_DIM} to {MAX_DIM}, so they "
+        f"cannot be compared with the configured model."
+    )
+
+
+def format_query_instruction_warning(collection: str, stamped: str, configured: str) -> str:
+    """Rows W8 and R5 with a differing instruction (R2.5, R3.9). No reset
+    command: the instruction is applied to queries only."""
+    return (
+        f"Collection '{collection}' was indexed with query instruction {stamped!r}, but the "
+        f"configured query instruction is {configured!r}. Searches use the configured one. "
+        f"No reindex is needed."
+    )
+
+
+def format_unstamped_warning(collection: str, project_name: str, writing: bool) -> str:
+    """The one warning per unstamped collection per process (R4.2)."""
+    head = (
+        f"Collection '{collection}' has no embedding stamp, so the model that produced its "
+        f"vectors is not recorded."
+    )
+    if writing:
+        return f"{head} This index run records it now."
+    return (
+        f"{head} An index run of project '{project_name}' records it: "
+        f"rag-mcp index --project {project_name}"
+    )
+
+
+# ---------------------------------------------------------------------------
+# Exceptions (task 3.1)
+# ---------------------------------------------------------------------------
+
+
+class StampGuardError(Exception):
+    """Base of every stamp guard failure. Per-file handlers of a
+    Collection_Writer re-raise it instead of skipping the file (R2.11)."""
+
+    def __init__(self, collection: str, message: str) -> None:
+        super().__init__(message)
+        self.collection = collection
+        self.message = message
+
+
+class StampMismatchError(StampGuardError):
+    """A write rejected because the collection's vectors do not come from the
+    configured model (rows W4-W7, R2.1, R2.2, R4.4), or ChromaDB rejected a
+    vector of the wrong length (R2.14)."""
+
+    def __init__(
+        self,
+        collection: str,
+        project_name: str,
+        configured: CollectionStamp,
+        reasons: frozenset[Reason],
+        *,
+        stamped_model: str | None = None,
+        stamped_dim: int | None = None,
+        stored_dim: int | None = None,
+        chroma_rejection: bool = False,
+    ) -> None:
+        self.project_name = project_name
+        self.configured = configured
+        self.reasons = reasons
+        self.stamped_model = stamped_model
+        self.stamped_dim = stamped_dim
+        self.stored_dim = stored_dim
+        self.reset_command = format_reset_command(project_name)
+        if chroma_rejection:
+            first = describe_dimension_rejection(collection, stored_dim, configured)
+            message = f"{first} {format_rebuild_hint(project_name)}"
+        else:
+            first = describe_mismatch(
+                collection,
+                configured,
+                stamped_model=stamped_model,
+                stamped_dim=stamped_dim,
+                stored_dim=stored_dim,
+            )
+            message = f"{first} {NOTHING_WRITTEN} {format_rebuild_hint(project_name)}"
+        super().__init__(collection, message)
+
+    @classmethod
+    def from_dimension_rejection(
+        cls, collection: str, project_name: str, configured: CollectionStamp, stored_dim: int
+    ) -> "StampMismatchError":
+        return cls(
+            collection,
+            project_name,
+            configured,
+            frozenset({Reason.DIMENSION_MISMATCH}),
+            stored_dim=stored_dim,
+            chroma_rejection=True,
+        )
+
+
+class StoredDimUnreadableError(StampGuardError):
+    """Row W2a (R4.10). Carries no reset command."""
+
+    def __init__(self, collection: str, stored_dim: int) -> None:
+        self.stored_dim = stored_dim
+        super().__init__(collection, f"{describe_unreadable_dim(collection, stored_dim)} {NOTHING_WRITTEN}")
+
+
+class StampWriteError(StampGuardError):
+    """The stamp could not be written or did not read back (R1.6, R4.6).
+    Treated as a rejection: nothing is deleted or written."""
+
+    def __init__(
+        self,
+        collection: str,
+        key: str | None = None,
+        *,
+        failure: BaseException | None = None,
+        restore_failure: BaseException | None = None,
+        space_before: str | None = None,
+        space_after: str | None = None,
+    ) -> None:
+        self.key = key
+        self.failure = failure
+        head = f"Could not write the embedding stamp of collection '{collection}': "
+        if failure is not None:
+            detail = f"{_describe_failure(failure)}."
+        elif key == "hnsw:space":
+            detail = (
+                f"the distance function (hnsw:space) changed from {space_before!r} to "
+                f"{space_after!r} after the write."
+            )
+        else:
+            detail = f"the metadata key {key!r} did not read back as written."
+            if restore_failure is None:
+                detail += " The previous metadata entries were restored."
+            else:
+                detail += (
+                    " The previous metadata entries could not be restored: "
+                    f"{_describe_failure(restore_failure)}."
+                )
+        super().__init__(collection, f"{head}{detail} {NOTHING_WRITTEN}")
+
+
+class CollectionDeleteError(StampGuardError):
+    """The reset deletion failed or the collection was still there after it
+    (R2.3, R2.8). No chunk is written for that project."""
+
+    def __init__(self, collection: str, failure: BaseException | None = None) -> None:
+        self.failure = failure
+        if failure is not None:
+            detail = f"{_describe_failure(failure)}."
+        else:
+            detail = "it still exists after the delete."
+        super().__init__(
+            collection,
+            f"Could not reset collection '{collection}': {detail} No chunk was written to it.",
+        )

@@ -93,6 +93,7 @@ def _run_inline() -> None:
 
     from rag_mcp import observability
     from rag_mcp.chroma_store import ChromaStore
+    from rag_mcp.collection_stamp import identity_of
     from rag_mcp.config_loader import ConfigLoader
     from rag_mcp.embedding_generator import EmbeddingGenerator
     from rag_mcp.reranker import Reranker
@@ -114,7 +115,12 @@ def _run_inline() -> None:
     if not Path(config.storage.path).is_absolute():
         config.storage.path = str(data_path)
 
-    store = ChromaStore(config.storage)
+    def _embedding_identity():
+        # The identity needs the loaded model (spec docker-deploy-hardening R1.9).
+        _ensure_model_loaded_inline()
+        return identity_of(embedding_gen)
+
+    store = ChromaStore(config.storage, identity_provider=_embedding_identity)
     store.connect()
 
     # Structured tool-call events: stderr + <storage.path>/observability/events.jsonl

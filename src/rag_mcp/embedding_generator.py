@@ -37,6 +37,26 @@ class EmbeddingGenerator:
             file=sys.stderr,
         )
 
+    def embedding_dimension(self) -> int:
+        """Number of values in one vector this model produces (spec
+        docker-deploy-hardening R1.2). Uses ``get_embedding_dimension()``
+        (sentence-transformers 5.x, honours ``truncate_dim``) and, when that
+        returns None, the length of one encoded probe vector. The deprecated
+        ``get_sentence_embedding_dimension()`` is not used. Raises
+        ``RuntimeError`` when no model is loaded."""
+        if self.model is None:
+            raise RuntimeError("the embedding model must be loaded before its dimension is read")
+        dim = None
+        get_dim = getattr(self.model, "get_embedding_dimension", None)
+        if callable(get_dim):
+            try:
+                dim = get_dim()
+            except Exception:
+                dim = None
+        if not isinstance(dim, int) or isinstance(dim, bool):
+            dim = len(self.encode(["probe"])[0])
+        return int(dim)
+
     def encode(self, texts: list[str], batch_size: int = 256) -> list[list[float]]:
         """Encode a batch of texts into embeddings.
 

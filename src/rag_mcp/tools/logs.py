@@ -13,7 +13,7 @@ from rag_mcp.log.timestamps import (
     parse_time_filter,
 )
 from rag_mcp.tools import ToolContext
-from rag_mcp.tools.helpers import ToolCall, guard_tool
+from rag_mcp.tools.helpers import ToolCall, guard_tool, stamp_rejection, write_rejection
 from rag_mcp.tools.search_diagnostics import SearchDiagnostics, collection_name
 
 _ctx: ToolContext | None = None
@@ -198,7 +198,8 @@ def _process_log_batch(
             "record_type": "log_event",
         })
 
-    # Upsert in sub-batches of 5000 (ChromaDB limit)
+    # Upsert in sub-batches of 5000 (ChromaDB limit). The caller ran the
+    # stamp comparison (stamp_rejection) right after opening the collection.
     for start in range(0, len(ids), 5000):
         end = start + 5000
         collection.upsert(
@@ -605,6 +606,9 @@ def _index_log_file_sync(
         )
 
         collection = _ctx.store.get_or_create_collection(project, project_config.description)
+        rejection = stamp_rejection(_ctx.store, collection)
+        if rejection is not None:
+            return call.error(rejection)
 
         BATCH_LINES = 10_000  # Parse 10k lines at a time
         file_size_bytes = filepath.stat().st_size
@@ -686,6 +690,10 @@ def _index_log_file_sync(
                     break  # Stop processing more files
 
         except Exception as e:
+            # A stamp rejection stops the tool instead of skipping the file (R2.11).
+            rejection = write_rejection(_ctx.store, collection, e)
+            if rejection is not None:
+                return call.error(rejection)
             results_summary.append(f"  ✗ {filepath.name}: error - {e}")
             continue
 

@@ -35,9 +35,6 @@ class LogIndexer:
     - Tracking byte offsets for incremental re-indexing
     """
 
-    # Embedding dimension for MiniLM-L6-v2 (used for zero-vector offset records)
-    _DEFAULT_EMBEDDING_DIM = 384
-
     def __init__(
         self,
         log_parser: LogParser,
@@ -111,9 +108,12 @@ class LogIndexer:
             offset: The byte offset value to store.
         """
         record_id = f"__offset__{file_path}"
-        # Determine embedding dimension from the model
-        dim = self._get_embedding_dimension()
+        # The configured identity's dimension, with no fallback (spec
+        # docker-deploy-hardening R2.13): a wrongly sized zero vector would fix
+        # the dimension of an empty collection.
+        dim = self._store.embedding_identity().embedding_dim
         zero_vector = [0.0] * dim
+        self._store.require_accepted(collection)
 
         metadata = {
             "file_path": file_path,
@@ -128,21 +128,6 @@ class LogIndexer:
             documents=[""],
             metadatas=[metadata],
         )
-
-    def _get_embedding_dimension(self) -> int:
-        """Get the embedding dimension from the model.
-
-        Attempts to read from the model; falls back to 384 (MiniLM-L6-v2 default).
-
-        Returns:
-            Integer embedding dimension.
-        """
-        # Try to get dimension from the model
-        if hasattr(self._embedding_gen, "model") and self._embedding_gen.model is not None:
-            dim = self._embedding_gen.model.get_sentence_embedding_dimension()
-            if dim:
-                return int(dim)
-        return self._DEFAULT_EMBEDDING_DIM
 
     def _find_entry_boundary(self, content: str) -> int:
         """Find the character offset of the first complete log entry in content.
@@ -278,6 +263,7 @@ class LogIndexer:
             metadatas.append(metadata)
 
         # Batch upsert to ChromaDB
+        self._store.require_accepted(collection)
         batch_size = 5000
         for start in range(0, len(ids), batch_size):
             end = start + batch_size

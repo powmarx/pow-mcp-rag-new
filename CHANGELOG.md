@@ -38,6 +38,11 @@ Changes since 1.2.1 (2026-08-13).
 - `rag-mcp index --add-project` falls back to the configured `index_extensions` when
   auto-detection finds no source patterns.
 - `setup-docker.bat --no-cache` builds the image without the Docker build cache.
+- Each collection records the embedding model that produced its vectors (model id, vector
+  dimension and query instruction) in its metadata, under `rag:` keys. New collections get this
+  stamp when they are created. A collection indexed by an older version gets it on its next
+  index run, when its stored vectors have the dimension of the configured model. The search
+  tools do not check the stamp yet.
 
 ### Changed
 
@@ -70,9 +75,23 @@ Changes since 1.2.1 (2026-08-13).
 - A ChromaDB failure (locked, corrupt, unreachable) is no longer reported as "Project not found".
   The search tools report it as above. Other tools return the MCP error result, and the failure
   is logged as a `tool_call` with `error_type`. `clear_project_index` reports a failed delete as
-  an error, and `rag-mcp index --reset` stops on it instead of continuing.
+  an error, and `rag-mcp index --reset` reports that project, indexes the other projects and
+  exits with status 1.
 - `search_logs` error lines name the ChromaDB collection (for example `rag_logs`) instead of the
   project, and each line is cut to 500 characters.
+- Indexing stops for a project whose collection was built with another embedding model or
+  another vector dimension, before anything is deleted or written. The error names the
+  collection, both values and the command that rebuilds it,
+  `rag-mcp index --reset --project NAME`. `rag-mcp index` continues with the other projects and
+  exits with status 1. The MCP indexing tools (`add_project`, `add_file`, `add_folder`,
+  `add_pattern`, `index_log_file`) return the error, and the server's background reindex
+  continues with the next project.
+- A collection without a stamp prints one warning on stderr, and a collection stamped with
+  another query instruction prints one warning that names both values. Neither one stops
+  indexing.
+- The offset records of indexed log files use the vector dimension of the configured model.
+  They used a fixed 384 when the dimension could not be read, which could fix the wrong
+  dimension for an empty collection.
 
 ### Fixed
 
@@ -104,3 +123,8 @@ Changes since 1.2.1 (2026-08-13).
 - **Chunking.** Unchanged files are skipped on re-index, so the chunking changes and the
   `Section:` lines apply to a file when it changes, or to everything after
   `rag-mcp index --reset`.
+- **Collection stamp.** Collections created by 1.2.1 have no stamp. The first index run with
+  this version stamps each collection whose vectors match the configured model, and prints one
+  warning for it. When the configured model produces vectors of another size, for example an old
+  384-dimension index with `BAAI/bge-m3`, indexing stops for that project and prints the reset
+  command. Run it to rebuild the collection.

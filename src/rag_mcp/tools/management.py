@@ -6,7 +6,13 @@ from pathlib import Path
 import anyio
 
 from rag_mcp.tools import ToolContext
-from rag_mcp.tools.helpers import FILE_TYPE_MAP, ToolCall, guard_tool
+from rag_mcp.tools.helpers import (
+    FILE_TYPE_MAP,
+    ToolCall,
+    guard_tool,
+    stamp_rejection,
+    write_rejection,
+)
 
 _ctx: ToolContext | None = None
 
@@ -198,6 +204,9 @@ def _add_file_sync(file_path: str, project: str) -> str:
     collection = _ctx.store.get_collection(project)
     if collection is None:
         return call.error(f"Error: Project '{project}' has no index. Run the indexer first.")
+    rejection = stamp_rejection(_ctx.store, collection)
+    if rejection is not None:
+        return call.error(rejection)
 
     # Read the file
     from rag_mcp.chunker import Chunker, chunk_metadatas
@@ -244,10 +253,16 @@ def _add_file_sync(file_path: str, project: str) -> str:
         "project": project,
         "source_description": f"Manually added: {target.name}",
     }
-    _ctx.store.upsert_chunks(
-        collection, relative_str, chunk_texts, embeddings, metadata_base,
-        chunk_metadatas(chunks, relative_str),
-    )
+    try:
+        _ctx.store.upsert_chunks(
+            collection, relative_str, chunk_texts, embeddings, metadata_base,
+            chunk_metadatas(chunks, relative_str),
+        )
+    except Exception as e:
+        rejection = write_rejection(_ctx.store, collection, e)
+        if rejection is not None:
+            return call.error(rejection)
+        raise
 
     # Persist the file pattern in config.yaml so it gets re-indexed
     pattern_str = relative_str
@@ -316,6 +331,9 @@ def _add_folder_sync(folder_path: str, project: str, pattern: str = "**/*") -> s
     collection = _ctx.store.get_collection(project)
     if collection is None:
         return call.error(f"Error: Project '{project}' has no index. Run the indexer first.")
+    rejection = stamp_rejection(_ctx.store, collection)
+    if rejection is not None:
+        return call.error(rejection)
 
     import glob as glob_mod
 
@@ -372,10 +390,16 @@ def _add_folder_sync(folder_path: str, project: str, pattern: str = "**/*") -> s
             "project": project,
             "source_description": f"Manually added folder: {relative_dir_str}",
         }
-        _ctx.store.upsert_chunks(
-            collection, content.relative_path, chunk_texts, embeddings, metadata_base,
-            chunk_metadatas(chunks, content.relative_path),
-        )
+        try:
+            _ctx.store.upsert_chunks(
+                collection, content.relative_path, chunk_texts, embeddings, metadata_base,
+                chunk_metadatas(chunks, content.relative_path),
+            )
+        except Exception as e:
+            rejection = write_rejection(_ctx.store, collection, e)
+            if rejection is not None:
+                return call.error(rejection)
+            raise
         total_chunks += len(chunks)
         indexed_files += 1
 
@@ -472,6 +496,9 @@ def _add_pattern_sync(
     collection = _ctx.store.get_collection(project)
     if collection is None:
         return call.error(f"Error: Project '{project}' has no index. Run the indexer first.")
+    rejection = stamp_rejection(_ctx.store, collection)
+    if rejection is not None:
+        return call.error(rejection)
 
     # --- Resolve files matching the pattern ---
     base_path = Path(project_config.base_path)
@@ -544,9 +571,15 @@ def _add_pattern_sync(
             "project": project,
             "source_description": desc,
         }
-        _ctx.store.upsert_chunks(
-            collection, content.relative_path, chunk_texts, embeddings, metadata_base
-        )
+        try:
+            _ctx.store.upsert_chunks(
+                collection, content.relative_path, chunk_texts, embeddings, metadata_base
+            )
+        except Exception as e:
+            rejection = write_rejection(_ctx.store, collection, e)
+            if rejection is not None:
+                return call.error(rejection)
+            raise
         total_chunks += len(chunks)
         indexed_files += 1
 

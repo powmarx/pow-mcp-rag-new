@@ -388,12 +388,30 @@ def test_pipeline_stores_breadcrumb_metadata_per_chunk():
     assert all(t in MD_DOC for t in chunk_texts)
 
 
-def test_store_merges_per_chunk_metadata():
+def _accepted_collection(store):
+    """A collection double whose stamp matches the store's identity, accepted
+    by ensure_writable() (row W9), so upsert_chunks() may write to it."""
+    from rag_mcp.collection_stamp import stamp_metadata
+
+    collection = MagicMock()
+    collection.id = "c1"
+    collection.name = "rag_demo"
+    collection.metadata = stamp_metadata(store.embedding_identity())
+    store.ensure_writable(collection)
+    return collection
+
+
+def _store():
     from rag_mcp.chroma_store import ChromaStore
+    from rag_mcp.collection_stamp import CollectionStamp
     from rag_mcp.config_loader import StorageConfig
 
-    store = ChromaStore(StorageConfig(path="unused"))
-    collection = MagicMock()
+    return ChromaStore(StorageConfig(path="unused"), identity_provider=lambda: CollectionStamp("m", 1, ""))
+
+
+def test_store_merges_per_chunk_metadata():
+    store = _store()
+    collection = _accepted_collection(store)
     store.upsert_chunks(
         collection, "guide.md", ["a", "b"], [[0.0], [0.0]],
         {"file_path": "guide.md", "file_type": "documentation"},
@@ -411,11 +429,8 @@ def test_store_merges_per_chunk_metadata():
 
 
 def test_store_without_per_chunk_metadata_is_unchanged():
-    from rag_mcp.chroma_store import ChromaStore
-    from rag_mcp.config_loader import StorageConfig
-
-    store = ChromaStore(StorageConfig(path="unused"))
-    collection = MagicMock()
+    store = _store()
+    collection = _accepted_collection(store)
     store.upsert_chunks(collection, "f.py", ["a"], [[0.0]], {"file_path": "f.py"})
     metas = collection.upsert.call_args.kwargs["metadatas"]
     assert metas == [{"file_path": "f.py", "chunk_index": 0, "total_chunks": 1}]

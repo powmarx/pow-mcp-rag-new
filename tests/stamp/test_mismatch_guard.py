@@ -5,6 +5,7 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent.parent / "src"))
@@ -25,6 +26,7 @@ from rag_mcp.collection_stamp import (
     read_stamp,
     stamp_metadata,
 )
+from rag_mcp.embedding_generator import EmbeddingGenerator
 
 CFG = CollectionStamp("BAAI/bge-m3", 1024, "")
 OTHER_ID = CollectionStamp("BAAI/bge-large-en-v1.5", 1024, "")
@@ -67,22 +69,29 @@ def test_merge_keeps_non_hnsw_keys_and_adds_the_stamp():
     assert merged == {"description": "d", "other": 3, **stamp_metadata(CFG)}
 
 
+def _generator(model, query_instruction=""):
+    gen = EmbeddingGenerator("BAAI/bge-m3", query_instruction)
+    gen.model = model
+    return gen
+
+
 def test_identity_uses_the_model_dimension_or_one_probe():
-    model = SimpleNamespace(get_embedding_dimension=lambda: 1024)
-    gen = SimpleNamespace(model=model, model_name="BAAI/bge-m3", query_instruction="")
+    gen = _generator(SimpleNamespace(get_embedding_dimension=lambda: 1024))
     assert identity_of(gen) == CFG
 
-    probe = SimpleNamespace(
-        model=SimpleNamespace(get_embedding_dimension=lambda: None),
-        model_name="m", query_instruction=None, encode=lambda texts: [[0.0] * 7],
+    probe = _generator(
+        SimpleNamespace(
+            get_embedding_dimension=lambda: None,
+            encode=lambda texts, **kwargs: np.zeros((len(texts), 7)),
+        ),
+        query_instruction=None,
     )
-    assert identity_of(probe) == CollectionStamp("m", 7, "")
+    assert identity_of(probe) == CollectionStamp("BAAI/bge-m3", 7, "")
 
 
 def test_identity_needs_a_loaded_model():
     with pytest.raises(RuntimeError, match="loaded"):
-        identity_of(SimpleNamespace(model=None, model_name="m", query_instruction=""))
-
+        identity_of(EmbeddingGenerator("m"))
 
 def test_dimension_rejection_reads_the_stored_dimension():
     assert dimension_rejection(ValueError("Collection expecting embedding with dimension of 384, got 1024")) == 384

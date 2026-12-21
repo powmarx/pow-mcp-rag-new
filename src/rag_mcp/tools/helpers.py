@@ -216,3 +216,32 @@ FILE_TYPE_MAP = {
     ".md": "documentation", ".txt": "documentation", ".pdf": "documentation",
     ".ini": "config", ".json": "config", ".yaml": "config", ".yml": "config",
 }
+
+
+# ---------------------------------------------------------------------------
+# Collection stamp guard for the MCP indexing tools (spec
+# docker-deploy-hardening R2.12): a rejection is the tool's error result and
+# the Server keeps running.
+# ---------------------------------------------------------------------------
+
+
+def stamp_rejection(store, collection) -> str | None:
+    """Run the write-path stamp comparison. Returns the error text when the
+    collection is rejected, None when it may be written."""
+    from rag_mcp.collection_stamp import StampGuardError
+
+    try:
+        store.ensure_writable(collection)
+    except StampGuardError as e:
+        return f"Error: {e}"
+    return None
+
+
+def write_rejection(store, collection, exc: BaseException) -> str | None:
+    """The error text for chromadb's dimension rejection on a write (R2.14),
+    or None when ``exc`` is something else."""
+    from rag_mcp.collection_stamp import dimension_rejection
+
+    if dimension_rejection(exc) is None:
+        return None
+    return f"Error: {store.as_stamp_error(collection, exc)}"

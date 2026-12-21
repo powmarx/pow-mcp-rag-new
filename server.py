@@ -49,6 +49,7 @@ from mcp.server.fastmcp import FastMCP
 
 from rag_mcp import observability
 from rag_mcp.chroma_store import ChromaStore
+from rag_mcp.collection_stamp import StampGuardError, identity_of
 from rag_mcp.config_loader import ConfigLoader
 from rag_mcp.embedding_generator import EmbeddingGenerator
 from rag_mcp.reranker import Reranker
@@ -134,7 +135,12 @@ else:
 try:
     if not Path(config.storage.path).is_absolute():
         config.storage.path = str(SCRIPT_DIR / config.storage.path)
-    store = ChromaStore(config.storage)
+    def _embedding_identity():
+        # The identity needs the loaded model (spec docker-deploy-hardening R1.9).
+        _ensure_model_loaded()
+        return identity_of(embedding_gen)
+
+    store = ChromaStore(config.storage, identity_provider=_embedding_identity)
     store.connect()
 except Exception as e:
     print(f"[fatal] Failed to connect to ChromaDB: {e}", file=sys.stderr)
@@ -225,7 +231,12 @@ def _background_reindex():
 
             project_start = time.time()
             print(f"[reindex] [{proj_idx}/{len(eligible_projects)}] {project.name}...", file=sys.stderr)
-            chunks = pipeline.index_project(project, is_cancelled=lambda: _indexing_cancelled)
+            try:
+                chunks = pipeline.index_project(project, is_cancelled=lambda: _indexing_cancelled)
+            except StampGuardError as e:
+                # A rejected project does not end the reindex (R2.12).
+                print(f"[reindex] [{proj_idx}/{len(eligible_projects)}] {project.name}: rejected: {e}", file=sys.stderr)
+                continue
             project_ms = (time.time() - project_start) * 1000
 
             if chunks > 0:

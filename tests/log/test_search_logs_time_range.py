@@ -24,6 +24,7 @@ _SRC_DIR = Path(__file__).parent.parent.parent / "src"
 sys.path.insert(0, str(_SRC_DIR))
 
 from rag_mcp.chroma_store import ChromaStore
+from rag_mcp.collection_stamp import CollectionStamp
 from rag_mcp.config_loader import StorageConfig
 from rag_mcp.log.timestamps import (
     TS_END_EPOCH_KEY,
@@ -73,7 +74,7 @@ def _log_meta(start_iso: str, end_iso: str, severity="error", with_epoch=True, *
 @pytest.fixture
 def store():
     """A ChromaStore backed by an in-memory client."""
-    s = ChromaStore(StorageConfig(path="unused", collection_prefix=PREFIX))
+    s = ChromaStore(StorageConfig(path="unused", collection_prefix=PREFIX), identity_provider=lambda: CollectionStamp("test-model", 3, ""))
     client = chromadb.EphemeralClient()
     # EphemeralClient is a process-wide singleton: start every test clean.
     for c in client.list_collections():

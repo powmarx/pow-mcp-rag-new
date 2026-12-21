@@ -29,6 +29,7 @@ sys.path.insert(0, str(_SRC_DIR))
 from rag_mcp import chroma_store as chroma_store_mod
 from rag_mcp import observability
 from rag_mcp.chroma_store import ChromaStore
+from rag_mcp.collection_stamp import CollectionStamp
 from rag_mcp.config_loader import StorageConfig
 from rag_mcp.tools import helpers
 from rag_mcp.tools.helpers import ToolCall, log_tool_call
@@ -211,7 +212,7 @@ def test_counters_never_go_negative_with_future_start_times():
 
 @pytest.fixture
 def store():
-    s = ChromaStore(StorageConfig(path="unused", collection_prefix="rag"))
+    s = ChromaStore(StorageConfig(path="unused", collection_prefix="rag"), identity_provider=lambda: CollectionStamp("test-model", 3, ""))
     client = chromadb.EphemeralClient()
     for c in client.list_collections():
         client.delete_collection(c.name)
