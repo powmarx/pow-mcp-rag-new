@@ -91,10 +91,12 @@ identical shape by construction; only ``source`` and the ``process`` /
 
 from __future__ import annotations
 
+import atexit
 import functools
 import json
 import math
 import os
+import queue
 import sys
 import threading
 import time
@@ -203,13 +205,9 @@ def _warn_once(kind: str, text: str) -> None:
         if kind in _warned:
             return
         _warned.add(kind)
-    stream = sys.stderr
-    if stream is None:
-        return
-    try:
-        print(f"[observability] WARNING: {text}", file=stream)
-    except Exception:
-        pass
+    # Through the same writer as the events: a blocked pipe must not stall
+    # the caller here either. A failure to write a warning is not reported.
+    _send_to_stderr(f"[observability] WARNING: {text}\n", failure_kind=None)
 
 
 def _never_raises(fn):
@@ -311,22 +309,141 @@ def _serialize(record: dict[str, Any]) -> str | None:
         return None
 
 
-def _write_stderr_line(line: str) -> None:
-    if not stderr_enabled():
-        return
+# ---------------------------------------------------------------------------
+# stderr writer (plan item P0-4, part 2)
+# ---------------------------------------------------------------------------
+#
+# A write to a pipe that nobody reads blocks once the pipe is full, and
+# try/except cannot help because nothing is raised. So the events, the
+# ``[observability] WARNING`` lines and the tracebacks are handed to one
+# writer thread through a bounded queue. When the queue is full (the writer
+# is stuck on a full pipe), the text is dropped for stderr only and counted
+# in ``stderr_dropped_events``. The file sink and the counters are written
+# synchronously by the caller and never drop.
+
+STDERR_QUEUE_SIZE = 1000
+# Seconds the interpreter waits at exit for queued stderr text.
+STDERR_EXIT_FLUSH_SECONDS = 2.0
+
+_stderr_queue: queue.Queue[tuple[str, str | None]] = queue.Queue(maxsize=STDERR_QUEUE_SIZE)
+_stderr_thread: threading.Thread | None = None
+_stderr_thread_lock = threading.Lock()
+# False writes in the caller's thread (tests that read stderr right after an
+# event use it, see ``_set_stderr_async``).
+_stderr_async = True
+_stderr_dropped = 0
+_stderr_dropped_lock = threading.Lock()
+
+
+def _stderr_fd(stream: Any) -> int | None:
+    try:
+        return stream.fileno()
+    except Exception:
+        # capsys, StringIO and other in-memory streams have no descriptor.
+        return None
+
+
+def _write_stderr_now(text: str, failure_kind: str | None, raw: bool = False) -> None:
+    """Write ``text`` to stderr. ``raw`` (the writer thread) writes the bytes
+    with ``os.write`` on the descriptor, so a write blocked on a full pipe
+    holds no Python stream lock: the interpreter can still flush
+    ``sys.stderr`` and exit. Streams without a descriptor use ``write``."""
     # ``print(file=None)`` would fall back to stdout, which is the MCP
     # JSON-RPC channel in stdio mode: write nothing when there is no stderr.
     stream = sys.stderr
     if stream is None:
         return
     try:
-        print(line, file=stream)
+        fd = _stderr_fd(stream) if raw else None
+        if fd is None:
+            stream.write(text)
+            stream.flush()
+        else:
+            encoding = getattr(stream, "encoding", None) or "utf-8"
+            data = text.replace("\n", os.linesep).encode(encoding, errors="backslashreplace")
+            while data:
+                data = data[os.write(fd, data):]
     except Exception as e:
-        _warn_once(
-            "stderr",
-            f"cannot write to stderr ({_describe(e)}); "
-            "events still go to the counters and the file sink",
-        )
+        if failure_kind:
+            _warn_once(
+                failure_kind,
+                f"cannot write to stderr ({_describe(e)}); "
+                "events still go to the counters and the file sink",
+            )
+
+
+def _stderr_writer() -> None:
+    while True:
+        text, failure_kind = _stderr_queue.get()
+        try:
+            _write_stderr_now(text, failure_kind, raw=True)
+        except Exception:
+            pass
+        finally:
+            _stderr_queue.task_done()
+
+
+def _ensure_stderr_writer() -> None:
+    global _stderr_thread
+    if _stderr_thread is not None and _stderr_thread.is_alive():
+        return
+    with _stderr_thread_lock:
+        if _stderr_thread is None or not _stderr_thread.is_alive():
+            _stderr_thread = threading.Thread(
+                target=_stderr_writer, name="rag-mcp-stderr-writer", daemon=True
+            )
+            _stderr_thread.start()
+
+
+def _send_to_stderr(text: str, failure_kind: str | None) -> None:
+    """Queue ``text`` for stderr; drop and count it when the queue is full.
+    Never blocks and never raises."""
+    if not stderr_enabled():
+        return
+    if not _stderr_async:
+        _write_stderr_now(text, failure_kind)
+        return
+    global _stderr_dropped
+    try:
+        _ensure_stderr_writer()
+        _stderr_queue.put_nowait((text, failure_kind))
+    except queue.Full:
+        with _stderr_dropped_lock:
+            _stderr_dropped += 1
+    except Exception:
+        pass
+
+
+def flush_stderr(timeout: float | None = None) -> bool:
+    """Wait until the queued stderr text is written. Returns False when
+    ``timeout`` (seconds) runs out first, for example on a blocked pipe."""
+    deadline = None if timeout is None else time.monotonic() + timeout
+    while _stderr_queue.unfinished_tasks:
+        if deadline is not None and time.monotonic() >= deadline:
+            return False
+        time.sleep(0.005)
+    return True
+
+
+def stderr_dropped_events() -> int:
+    """stderr texts dropped because the writer could not keep up (this process)."""
+    with _stderr_dropped_lock:
+        return _stderr_dropped
+
+
+def _set_stderr_async(enabled: bool) -> None:
+    """Tests: ``False`` writes stderr text in the caller's thread, so it can be
+    read right after the event. Waits for queued text before switching."""
+    global _stderr_async
+    flush_stderr(timeout=STDERR_EXIT_FLUSH_SECONDS)
+    _stderr_async = enabled
+
+
+atexit.register(flush_stderr, STDERR_EXIT_FLUSH_SECONDS)
+
+
+def _write_stderr_line(line: str) -> None:
+    _send_to_stderr(line + "\n", failure_kind="stderr")
 
 
 def write_traceback(tool: str, exc: BaseException) -> None:
@@ -339,14 +456,14 @@ def write_traceback(tool: str, exc: BaseException) -> None:
     """
     if not stderr_enabled():
         return
-    stream = sys.stderr
-    if stream is None:
-        return
     try:
         text = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__)).rstrip("\n")
         if len(text) > MAX_TRACEBACK_CHARS:
             text = "...\n" + text[-MAX_TRACEBACK_CHARS:]
-        stream.write(f"[observability] traceback of the unhandled exception in {_safe_str(tool)}:\n{text}\n")
+        _send_to_stderr(
+            f"[observability] traceback of the unhandled exception in {_safe_str(tool)}:\n{text}\n",
+            failure_kind="traceback",
+        )
     except Exception as e:
         _warn_once("traceback", f"cannot write a traceback to stderr ({_describe(e)})")
 
@@ -867,8 +984,11 @@ _counters = _Counters()
 
 
 def reset_counters() -> None:
-    """Zero the live counters (tests)."""
+    """Zero the live counters, including ``stderr_dropped_events`` (tests)."""
+    global _stderr_dropped
     _counters.reset()
+    with _stderr_dropped_lock:
+        _stderr_dropped = 0
 
 
 def get_metrics_snapshot() -> dict[str, Any]:
@@ -880,6 +1000,8 @@ def get_metrics_snapshot() -> dict[str, Any]:
             "started_at": datetime.fromtimestamp(_PROCESS_STARTED_AT, timezone.utc)
             .strftime("%Y-%m-%dT%H:%M:%SZ"),
             "uptime_seconds": round(time.perf_counter() - _PROCESS_STARTED_PERF, 1),
+            # Events dropped for stderr only (pipe not read). P0-4(2).
+            "stderr_dropped_events": stderr_dropped_events(),
         },
         **_counters.snapshot(),
     }

@@ -25,11 +25,17 @@ Every event is written to **two sinks**:
 Set `RAG_OBSERVABILITY_STDERR=0` to turn the stderr sink off. `false`, `no` and `off` also work,
 in any case. Unset, or any other value, keeps it on. With stderr off, events still go to the
 JSONL file and to the counters, and the `[observability] WARNING` lines are not printed either.
-Use it when the MCP client does not read the server's stderr: once that pipe is full, every write
-blocks and tool calls hang. The switch covers only the events and those warnings. Other free-text
-lines (`[startup] ...`, `[reindex] ...`, `[search_logs] ...`) are still written. They are written
-much less often than the events, which come one per tool call, but they can still fill a pipe
-that nobody reads.
+Use it to keep stderr quiet. The events themselves no longer block when the client does not read
+stderr (see below), but the free-text lines are still written directly and can still fill a pipe
+that nobody reads. The switch covers only the events and those warnings. Other free-text lines
+(`[startup] ...`, `[reindex] ...`, `[search_logs] ...`) are still written. They are written much
+less often than the events, which come one per tool call.
+
+Events, `[observability] WARNING` lines and tracebacks are written by a background thread through
+a queue of 1,000 entries. When the client stops reading and the queue fills, new text is dropped
+for stderr only and counted in `process.stderr_dropped_events` (`get_metrics`). The file and the
+counters still get every event. Events can appear on stderr slightly after free-text lines written
+at the same moment.
 
 The file path is resolved once per process, highest priority first:
 
@@ -271,7 +277,7 @@ There are two ways to read them, and they answer different questions:
 | Scope | This server process, since it started | Everything in the file: server *and* indexer runs, across restarts |
 | Needs | A running server (it *is* the server) | Only the file — works when no server is running |
 | Misses | Anything from other processes (e.g. an `rag-mcp index` embedding failure) | Anything not written to the file (file sink disabled/unwritable) |
-| Extra block | `process` — `pid`, `started_at`, `uptime_seconds` | `file` — `path`, `exists`, `lines_total`, `lines_parsed`, `lines_skipped`, `first_ts`, `last_ts`, `process_count` |
+| Extra block | `process` — `pid`, `started_at`, `uptime_seconds`, `stderr_dropped_events` | `file` — `path`, `exists`, `lines_total`, `lines_parsed`, `lines_skipped`, `first_ts`, `last_ts`, `process_count` |
 | `source` value | `"live"` | `"jsonl_replay"` |
 
 Both produce the same `tool_calls` / `embed_failures` / `log_epoch_backfills` sections with
@@ -293,7 +299,8 @@ embedding failures since the server started?".
   "process": {
     "pid": 2550,
     "started_at": "2026-10-31T22:13:31Z",
-    "uptime_seconds": 812.4
+    "uptime_seconds": 812.4,
+    "stderr_dropped_events": 0
   },
   "tool_calls": {
     "total": 4,

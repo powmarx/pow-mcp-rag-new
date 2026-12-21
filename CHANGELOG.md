@@ -21,6 +21,9 @@ Changes since 1.2.1 (2026-08-13).
   `degraded_calls`. The answer text does not change.
 - An exception that escapes an MCP tool is logged as a `tool_call` event with `error_type` and
   level `ERROR`, counted in `unhandled_calls`, and its traceback is printed to stderr.
+- Events, warnings and tracebacks are written to stderr by a background thread. When the MCP
+  client does not read stderr, they are dropped for stderr instead of blocking tool calls, and
+  counted in `stderr_dropped_events` of `get_metrics`.
 - `RAG_OBSERVABILITY_STDERR=0` turns off the JSON events and the observability warnings on
   stderr. The event file and `get_metrics` keep working. Use it with MCP clients that do not read
   the server's stderr, where a full pipe blocks tool calls.

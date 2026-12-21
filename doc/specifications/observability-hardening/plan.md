@@ -1,7 +1,7 @@
 # Plan: observability hardening
 
-Status: **P0-1, P0-2, P0-3, P1-1 and P1-2 implemented, and part (1) of P0-4. All other items are
-proposed, not implemented.**
+Status: **P0-1, P0-2, P0-3, P0-4, P1-1 and P1-2 implemented. All other items are proposed, not
+implemented.**
 Assessment of the observability layer on 2026-11-06, reviewed again on 2026-11-06 and on
 2026-12-18 against the code after step 1 (see [Review log](#review-log)). Items are ordered by
 priority. IDs (`P0-1`, `P1-2`, ...) are what commits and PRs should reference. From this
@@ -44,7 +44,7 @@ Enhancements (P2, P3) are mostly about attributing latency and covering indexing
 
 | Priority | Meaning | Items | Implemented |
 |---|---|---|---|
-| **P0** | Observability breaks behaviour, or hides real failures. | 4 | 3 |
+| **P0** | Observability breaks behaviour, or hides real failures. | 4 | 4 |
 | **P1** | Wrong or misleading data in events and counters. | 4 | 2 |
 | **P2** | Missing signals that make diagnosis slow. | 8 | 0 |
 | **P3** | Hardening and deployment-specific extras. | 7 | 0 |
@@ -385,13 +385,19 @@ loaded by `tests/mcp_tools/test_mcp_tools.py:26`) asserts `PROJECT A`, `PROJECT 
   above pass, with the casepack updated.
 - **Effort:** (a) M, (b) M.
 
-### P0-4. A stderr pipe that nobody reads hangs the server [reproduced]
+### P0-4. A stderr pipe that nobody reads hangs the server [reproduced] [implemented]
 
 - **Status:** part (1) implemented on 2026-12-20: `RAG_OBSERVABILITY_STDERR` (`observability.py`,
   `stderr_enabled()`), with tests in `tests/observability/test_stderr_switch.py`, including the
   blocked-pipe probe. Accepted values are `0`, `false`, `no` and `off`. The switch also silences
-  the `[observability] WARNING` lines. Other free-text stderr lines are not covered. Part (2) is
-  open.
+  the `[observability] WARNING` lines. Other free-text stderr lines are not covered. Part (2)
+  implemented on 2026-12-21: events, warnings and tracebacks go through a queue of 1,000 entries
+  and one daemon writer thread. A full queue drops the text for stderr only and counts it in
+  `process.stderr_dropped_events`. The writer uses `os.write` on the descriptor, because a
+  `sys.stderr.write` blocked on a full pipe holds the stream lock and the interpreter then hangs at
+  exit. At exit the queue is flushed for at most 2 s. Tests: `tests/observability/test_stderr_writer.py`,
+  including the blocked-pipe probe with stderr on. The counter is named `stderr_dropped_events`
+  instead of `dropped_events`, because only stderr drops.
 - **Where:** `_write_stderr_line` (`observability.py:282`) writes synchronously with `print`.
   A write to a full pipe blocks. P0-1's `try/except` cannot help, because nothing is raised.
 - **Evidence:** a child process whose stderr is a pipe the parent never reads, emitting 5,000
@@ -557,7 +563,7 @@ that quote them (for example `test_embed_failure_log.py:223` asserts
 
 | ID | Item | Note |
 |---|---|---|
-| P3-1 | One `stderr.write(line + "\n")` under a lock | `print` does two writes (text, then newline) [reproduced], so interleaving across threads is possible in principle. **[not reproduced]**: 8 threads x 3,000 events to a real pipe gave 24,000 parseable lines and 0 broken ones. Cheap and safe, but not a defect until shown. If P0-4(2) adds a single writer thread, this item disappears. |
+| P3-1 | One `stderr.write(line + "\n")` under a lock | `print` does two writes (text, then newline) [reproduced], so interleaving across threads is possible in principle. **[not reproduced]**: 8 threads x 3,000 events to a real pipe gave 24,000 parseable lines and 0 broken ones. Cheap and safe, but not a defect until shown. **Resolved by P0-4(2):** one writer thread writes every event, warning and traceback. |
 | P3-2 | Prometheus / OpenTelemetry export | `get_metrics` is JSON only. The snapshot maps to the Prometheus text format. Ship it as an optional extra, not a core dependency (the design is stdlib only). |
 | P3-3 | `/health` (and maybe `/metrics`) in HTTP mode | `--http` binds `0.0.0.0` (`server.py:305`, and `_server.py`) and compose has no healthcheck. Decide on auth before exposing metrics. |
 | P3-4 | One `configure_from_config()` for all entry points | The same `observability.configure(default_log_path(...))` call is in `server.py:145`, `_server.py:122`, `indexer.py:50` and `_indexer.py:91`. Do this before P1-4, P2-5 and P2-7 add settings, or the four copies drift. |
@@ -587,7 +593,7 @@ that quote them (for example `test_embed_failure_log.py:223` asserts
 | 3 | P0-2 | **Done.** |
 | 4 | P0-3 (a) | **Done.** The `stamp` stage is wired once the `docker-deploy-hardening` stamp code exists. |
 | 5 | P0-3 (b) | **Done.** `docker-deploy-hardening` Requirement 5 is checked against it. |
-| 6 | P0-4 (2) | The stderr writer thread and `dropped_events`. |
+| 6 | P0-4 (2) | **Done.** |
 | 7 | P3-4, then P1-3 and P1-4 | P1-3 changes a documented contract and one test. P1-4 adds envelope fields. |
 | 8 | P2 | Independent of each other except P2-4, which needs step 3. P2-2 first. |
 | 9 | P3 | On demand. |
