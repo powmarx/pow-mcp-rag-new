@@ -67,7 +67,8 @@ def test_observability_doc_no_longer_claims_the_coverage_gap():
 def test_observability_doc_explains_outcome_semantics():
     doc = _doc()
     # the three decisions a reader needs: what is an error, level stays INFO, params are raw
-    assert "`level` stays `INFO` for errors" in doc
+    assert "`level` stays `INFO` for returned error texts" in doc
+    assert "so its event has\nlevel `ERROR`" in doc  # escaped exceptions (P0-2)
     assert "as received" in doc and "clamp" in doc
     assert "disjoint subsets of `count`" in doc
     # legacy replay rule
@@ -187,8 +188,8 @@ def test_observability_doc_says_unprintable_values_do_not_warn():
 def test_hardening_plan_status_reflects_implementation():
     text = (_REPO_ROOT / "doc" / "specifications" / "observability-hardening" / "plan.md").read_text(encoding="utf-8")
     assert "nothing implemented" not in text
-    assert "P0-1, P1-1 and P1-2 implemented" in text
-    for heading in ("### P0-1.", "### P1-1.", "### P1-2."):
+    assert "P0-1, P0-2, P1-1 and P1-2 implemented" in text
+    for heading in ("### P0-1.", "### P0-2.", "### P1-1.", "### P1-2."):
         (line,) = [ln for ln in text.splitlines() if ln.startswith(heading)]
         assert line.endswith("[implemented]"), line
 
@@ -227,7 +228,7 @@ def test_docs_state_the_result_count_caveats_and_stderr_mix():
 def test_plan_status_reflects_implementation():
     text = (_REPO_ROOT / "doc" / "specifications" / "tool-call-outcome" / "plan.md").read_text(encoding="utf-8")
     assert "nothing implemented yet" not in text
-    assert "Parts 1–3 implemented" in text and "Part 4" in text
+    assert "Parts 1–4 implemented" in text and "P0-2" in text
 
 
 def test_readme_links_the_observability_guide():

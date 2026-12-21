@@ -6,7 +6,7 @@ from pathlib import Path
 import anyio
 
 from rag_mcp.tools import ToolContext
-from rag_mcp.tools.helpers import FILE_TYPE_MAP, ToolCall
+from rag_mcp.tools.helpers import FILE_TYPE_MAP, ToolCall, guard_tool
 
 _ctx: ToolContext | None = None
 
@@ -39,6 +39,7 @@ async def add_project(name: str, path: str) -> str:
     return await anyio.to_thread.run_sync(lambda: _add_project_sync(name, path))
 
 
+@guard_tool
 def _add_project_sync(name: str, path: str) -> str:
     """Synchronous implementation of add_project (runs in thread pool)."""
     call = ToolCall("add_project", {"name": name, "path": path})
@@ -168,6 +169,7 @@ async def add_file(file_path: str, project: str) -> str:
     return await anyio.to_thread.run_sync(lambda: _add_file_sync(file_path, project))
 
 
+@guard_tool
 def _add_file_sync(file_path: str, project: str) -> str:
     """Synchronous implementation of add_file (runs in thread pool)."""
     call = ToolCall("add_file", {"file_path": file_path, "project": project})
@@ -285,6 +287,7 @@ async def add_folder(folder_path: str, project: str, pattern: str = "**/*") -> s
     return await anyio.to_thread.run_sync(lambda: _add_folder_sync(folder_path, project, pattern))
 
 
+@guard_tool
 def _add_folder_sync(folder_path: str, project: str, pattern: str = "**/*") -> str:
     """Synchronous implementation of add_folder (runs in thread pool)."""
     call = ToolCall("add_folder", {"folder_path": folder_path, "project": project, "pattern": pattern})
@@ -428,6 +431,7 @@ async def add_pattern(
     return await anyio.to_thread.run_sync(lambda: _add_pattern_sync(project, pattern, type, description))
 
 
+@guard_tool
 def _add_pattern_sync(
     project: str,
     pattern: str,
@@ -569,6 +573,7 @@ def _add_pattern_sync(
     return call.ok(total_chunks, "\n".join(lines))
 
 
+@guard_tool
 def remove_project(name: str) -> str:
     """
     Remove a project from the RAG index. Deletes all indexed chunks and marks
@@ -624,6 +629,7 @@ def remove_project(name: str) -> str:
     )
 
 
+@guard_tool
 def clear_project_index(name: str) -> str:
     """
     Clear all indexed data for a project without removing it from config.yaml.
@@ -665,6 +671,7 @@ def clear_project_index(name: str) -> str:
     )
 
 
+@guard_tool
 def remove_file_from_index(file_path: str, project: str) -> str:
     """
     Remove all indexed chunks for a specific file from a project's index.

@@ -1,9 +1,9 @@
 # Plan: tool-call outcome coverage
 
-Status: **Parts 1–3 implemented and reviewed** (events + counters, all 75 early returns
-routed through `ToolCall`, docs). **Part 4 (escaping exceptions) not done** — see
-`doc/OBSERVABILITY.md` → *tool_call* for the statement of that remaining gap. The sections
-below are the original plan; the "Inventory" table and decisions D1–D7 match what was built.
+Status: **Parts 1–4 implemented and reviewed.** Part 4 (escaping exceptions) was built as item
+P0-2 of `doc/specifications/observability-hardening/plan.md`, with a different mechanism: a
+`ContextVar` holding the current `ToolCall` instead of argument binding. The sections below are
+the original plan; the "Inventory" table and decisions D1–D7 match what was built.
 
 ## Problem
 

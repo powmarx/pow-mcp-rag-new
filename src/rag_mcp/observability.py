@@ -89,6 +89,7 @@ import os
 import sys
 import threading
 import time
+import traceback
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -106,11 +107,14 @@ _STDERR_OFF_VALUES = frozenset({"0", "false", "no", "off"})
 MAX_QUERY_CHARS = 100
 # Exception messages can embed whole inputs (e.g. tokenizer errors); cap them.
 MAX_ERROR_CHARS = 500
+# Traceback of an exception that escaped a tool body (``write_traceback``).
+# The tail is kept: the innermost frames and the message are at the end.
+MAX_TRACEBACK_CHARS = 4000
 
 _configured_path: Path | None = None
 _file_lock = threading.Lock()
 # Failure kinds already reported by ``_warn_once`` ("file", "stderr",
-# "counters", "counters-rejected", "serialise", "event:<helper>").
+# "counters", "counters-rejected", "serialise", "traceback", "event:<helper>").
 _warned: set[str] = set()
 _warned_lock = threading.Lock()
 
@@ -316,6 +320,28 @@ def _write_stderr_line(line: str) -> None:
         )
 
 
+def write_traceback(tool: str, exc: BaseException) -> None:
+    """Print the traceback of an exception that escaped ``tool`` to stderr.
+
+    Nothing else logs it: the MCP SDK turns the exception into an error result
+    for the client. Free text (several lines), stderr only, never the file
+    sink. At most ``MAX_TRACEBACK_CHARS``, keeping the tail. Honours
+    ``RAG_OBSERVABILITY_STDERR``. Never raises.
+    """
+    if not stderr_enabled():
+        return
+    stream = sys.stderr
+    if stream is None:
+        return
+    try:
+        text = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__)).rstrip("\n")
+        if len(text) > MAX_TRACEBACK_CHARS:
+            text = "...\n" + text[-MAX_TRACEBACK_CHARS:]
+        stream.write(f"[observability] traceback of the unhandled exception in {_safe_str(tool)}:\n{text}\n")
+    except Exception as e:
+        _warn_once("traceback", f"cannot write a traceback to stderr ({_describe(e)})")
+
+
 def _write_file_line(line: str) -> None:
     path: Path | None = None
     try:
@@ -432,8 +458,14 @@ def log_tool_call_event(
     error: str | None = None,
     *,
     duration_ms: float | None = None,
+    error_type: str | None = None,
 ) -> dict[str, Any]:
     """Emit one ``tool_call`` event.
+
+    ``error_type`` marks an exception that escaped the tool body (plan item
+    P0-2, see ``ToolCall.unhandled``): the record gets ``error_type`` and
+    level ``ERROR``. A returned error text has no ``error_type`` and stays
+    ``INFO``. ``error_type`` is ignored unless ``outcome`` is ``"error"``.
 
     Pass ``duration_ms`` measured with ``time.perf_counter()`` (what
     ``ToolCall`` does); it wins over ``start_time``. Without it, the duration
@@ -453,17 +485,20 @@ def log_tool_call_event(
     if outcome == "error":
         error_text = _truncate(_safe_str(error or ""), MAX_ERROR_CHARS)
         first_line = error_text.splitlines()[0] if error_text else ""
+        fields: dict[str, Any] = {
+            "tool": tool,
+            "params": safe_params,
+            "duration_ms": duration_ms,
+            "result_count": 0,
+            "outcome": "error",
+            "error": error_text,
+        }
+        if error_type:
+            fields["error_type"] = _safe_str(error_type)
+            message = f"{head} -> unhandled exception in {duration_ms:.0f}ms: {first_line}"
+            return emit("tool_call", message, level="ERROR", **fields)
         message = f"{head} -> error in {duration_ms:.0f}ms: {first_line}"
-        return emit(
-            "tool_call",
-            message,
-            tool=tool,
-            params=safe_params,
-            duration_ms=duration_ms,
-            result_count=0,
-            outcome="error",
-            error=error_text,
-        )
+        return emit("tool_call", message, **fields)
     message = f"{head} -> {result_count} results in {duration_ms:.0f}ms"
     return emit(
         "tool_call",
@@ -622,6 +657,9 @@ def _parse_counted(record: dict[str, Any]) -> tuple[str, tuple] | None:
             # Records written before ``outcome`` existed (and unknown values
             # from newer writers) replay as "ok".
             _optional_str_field(record, "outcome") == "error",
+            # Present only when an exception escaped the tool body (P0-2).
+            # Records written before it existed replay as handled errors.
+            _optional_str_field(record, "error_type") is not None,
         )
     if event == "embed_failure":
         return event, (_name_field(record, "kind"), _name_field(record, "error_type"))
@@ -669,7 +707,7 @@ class _Counters:
         event, values = parsed
         with self._lock:
             if event == "tool_call":
-                tool, duration, result_count, is_error = values
+                tool, duration, result_count, is_error, has_error_type = values
                 t = self._tool_calls.setdefault(
                     tool,
                     {
@@ -677,6 +715,7 @@ class _Counters:
                         "total_duration_ms": 0.0,
                         "max_duration_ms": 0.0,
                         "error_calls": 0,
+                        "unhandled_calls": 0,
                         "zero_result_calls": 0,
                     },
                 )
@@ -685,6 +724,9 @@ class _Counters:
                 t["max_duration_ms"] = max(t["max_duration_ms"], duration)
                 if is_error:
                     t["error_calls"] += 1
+                    # A subset of error_calls: the exception escaped the body.
+                    if has_error_type:
+                        t["unhandled_calls"] += 1
                 elif result_count == 0:
                     # Only successful calls count as "zero result": an error is
                     # not an empty answer.
@@ -713,6 +755,7 @@ class _Counters:
                     "avg_duration_ms": round(t["total_duration_ms"] / t["count"], 1),
                     "max_duration_ms": round(t["max_duration_ms"], 1),
                     "error_calls": t["error_calls"],
+                    "unhandled_calls": t["unhandled_calls"],
                     "zero_result_calls": t["zero_result_calls"],
                 }
             by_collection = {c: dict(v) for c, v in sorted(self._backfills_by_collection.items())}
@@ -720,6 +763,7 @@ class _Counters:
                 "tool_calls": {
                     "total": sum(t["count"] for t in by_tool.values()),
                     "errors": sum(t["error_calls"] for t in by_tool.values()),
+                    "unhandled": sum(t["unhandled_calls"] for t in by_tool.values()),
                     "by_tool": by_tool,
                 },
                 "embed_failures": {
@@ -844,7 +888,11 @@ def format_metrics_text(snapshot: dict[str, Any]) -> str:
     tc = snapshot["tool_calls"]
     out.append("")
     errors = tc.get("errors", 0)
-    out.append(f"Tool calls: {tc['total']}" + (f" ({errors} error{'s' if errors != 1 else ''})" if errors else ""))
+    unhandled = tc.get("unhandled", 0)
+    suffix = ""
+    if errors:
+        suffix = f" ({errors} error{'s' if errors != 1 else ''}" + (f", {unhandled} unhandled" if unhandled else "") + ")"
+    out.append(f"Tool calls: {tc['total']}" + suffix)
     if tc["by_tool"]:
         out.append(
             f"  {'tool':<24} {'calls':>6} {'errors':>6} {'avg ms':>9} {'max ms':>9} {'zero-result':>12}"

@@ -100,8 +100,9 @@ their own name: `get_metrics` (deliberately not logged, see below), and `search_
 | `params` | object | The parameters the tool received, **as received** (before trimming or clamping — a `top_k` of `500` is logged as `500` even though the tool clamps it to 20). `query` is truncated to 100 characters (`"..."` appended). |
 | `duration_ms` | float | Time from the tool's start to its return, one decimal, never below `0.0`. Measured with a monotonic clock, so an NTP correction or a manual clock change cannot make it negative or inflate it. Whether time the machine spends suspended is included depends on the platform |
 | `result_count` | int | Results / chunks / files the tool reported (meaning is tool-specific, e.g. hits for a search, chunks for `add_file`). Always `0` when `outcome` is `error`. Two tools under-report: `compare_projects` always reports `0` (its hits are in the two nested `search_docs` events), and an `index_log_file` run that is cancelled mid-file reports only the chunks of files that *completed* — the cancelled file's stored chunks appear in the result text but not in the count. |
-| `outcome` | string | `ok` — the tool returned an answer (possibly an empty one); `error` — the tool returned an error text to the client (invalid input, unknown project, ChromaDB call failed, …) |
+| `outcome` | string | `ok` — the tool returned an answer (possibly an empty one); `error` — the tool returned an error text to the client (invalid input, unknown project, ChromaDB call failed, …), or an exception escaped the tool body (see `error_type`) |
 | `error` | string | **Only when `outcome` is `error`.** The exact text returned to the client, truncated to 500 characters (`"..."` appended). |
+| `error_type` | string | **Only for an exception that escaped the tool body.** The exception class name, e.g. `RuntimeError`. `error` is then `<Type>: <message>`, truncated to 500 characters, and `level` is `ERROR`. |
 
 Success:
 
@@ -124,9 +125,11 @@ answer, including empty ones — `No results found for query`, `No files found i
 run that was cancelled or skipped a file (the per-file problems are in the result text; the call
 itself completed).
 
-`level` stays `INFO` for errors: nearly all of them are client-input errors (empty query, unknown
-project), and flagging those as `ERROR` would bury the genuine server-side faults that
-`embed_failure` reports. Filter on `"outcome":"error"` instead (see [Recipes](#recipes)).
+`level` stays `INFO` for returned error texts: nearly all of them are client-input errors (empty
+query, unknown project), and flagging those as `ERROR` would bury the genuine server-side faults
+that `embed_failure` reports. Filter on `"outcome":"error"` instead (see [Recipes](#recipes)). An
+exception that escaped the tool body is different: it is a server-side fault, so its event has
+level `ERROR`.
 
 **Nesting.** Four tools delegate to the `search_docs` implementation, so a single client call
 can produce more than one event:
@@ -143,10 +146,16 @@ So `tool_calls.total` counts *implementations* invoked, not client requests, and
 visible — an invalid query through `search_code` emits `search_docs` events with
 `outcome: "error"` — just attributed to `search_docs`.
 
-An exception that escapes a tool body (rather than being turned into an error text) still emits
-nothing. The MCP SDK returns it to the client as an error result (`isError: true`, text
-`Error executing tool <name>: <message>`) and does not log it, so the server keeps no event, no
-counter and no traceback. This is the one remaining gap.
+**Exceptions that escape a tool body.** Every tool implementation is wrapped, so an exception that
+is not turned into an error text still emits one `tool_call` event, with `outcome` `error`,
+`error_type`, `error` set to `<Type>: <message>` and level `ERROR`. Its traceback is printed to
+stderr after the event, as free text that starts with
+`[observability] traceback of the unhandled exception in <tool>:`, cut to its last 4,000
+characters. `RAG_OBSERVABILITY_STDERR=0` silences it too. The traceback is not written to the event
+file. The exception then reaches the client unchanged: the MCP SDK returns it as an error result
+(`isError: true`, text `Error executing tool <name>: <message>`). With nested implementations, each
+one on the way out emits its own event: a failure inside the `search_docs` run of `find_function`
+emits a `search_docs` event and a `find_function` event.
 
 ### `embed_failure` (level `ERROR`)
 
@@ -203,9 +212,11 @@ that holds them, live in memory only, and reset when the process exits.
 |---|---|---|
 | `tool_calls` | `total` | Number of `tool_call` events, `ok` or `error` (one per tool implementation run — see *Nesting* above; `get_metrics` is never counted) |
 | | `errors` | Number of `tool_call` events with `outcome == "error"` |
+| | `unhandled` | Number of `tool_call` events with `error_type` set, i.e. exceptions that escaped a tool body. A subset of `errors`. |
 | | `by_tool.<tool>.count` | Calls per tool, `ok` and `error` alike |
 | | `by_tool.<tool>.total_duration_ms` / `avg_duration_ms` / `max_duration_ms` | Duration statistics per tool, over **all** calls. Note that error returns are usually sub-millisecond and pull the average down. |
 | | `by_tool.<tool>.error_calls` | Calls with `outcome == "error"` — a misbehaving client (wrong project names, empty queries) or a failing store shows up here |
+| | `by_tool.<tool>.unhandled_calls` | Calls whose exception escaped the tool body. A subset of `error_calls`. A non-zero value points at a server-side fault, not at the client. |
 | | `by_tool.<tool>.zero_result_calls` | **Successful** calls (`outcome == "ok"`) that reported `result_count == 0` — a cheap "is search returning nothing?" signal. Errors are *not* counted here; `error_calls` and `zero_result_calls` are disjoint subsets of `count`. Ignore it for `compare_projects`, which always reports `0` (see `result_count` above). |
 | `embed_failures` | `total` | Number of `embed_failure` events |
 | | `by_kind` | Split `documents` / `query` |
@@ -249,6 +260,7 @@ embedding failures since the server started?".
   "tool_calls": {
     "total": 4,
     "errors": 1,
+    "unhandled": 0,
     "by_tool": {
       "search_logs": {
         "count": 4,
@@ -256,6 +268,7 @@ embedding failures since the server started?".
         "avg_duration_ms": 8.1,
         "max_duration_ms": 26.1,
         "error_calls": 1,
+        "unhandled_calls": 0,
         "zero_result_calls": 1
       }
     }
@@ -319,6 +332,9 @@ Log-epoch backfills: 1 event(s), 3 record(s) updated
 (This is the same session as the MCP tool example above, plus one `rag-mcp index` run in a second
 process — hence `2 process(es)` and `Embed failures: 2` vs the tool's `1`.)
 
+When some of the errors were exceptions that escaped a tool body, the line reads
+`Tool calls: 4 (2 errors, 1 unhandled)`.
+
 JSON report — identical sections, `file` instead of `process`:
 
 ```json
@@ -368,6 +384,8 @@ Replay rules:
 - `tool_call` records without an `outcome` field (written by versions that predate it) replay as
   `ok`, as do unknown `outcome` values from a newer writer — so an old file and a new binary, or
   vice versa, still agree on `count`; only `error_calls` is `0` for the old records.
+- `tool_call` records without `error_type`, written before it existed, replay as handled errors,
+  so `unhandled_calls` is `0` for them.
 - A missing file prints `(file not found — nothing has been logged yet)` and all-zero counters.
 - Replaying never touches the live counters of any process.
 
@@ -412,6 +430,9 @@ jq -c 'select(.event=="tool_call" and .outcome=="ok" and .result_count==0) | {ts
 
 # Failed calls, newest first
 tac events.jsonl | jq -c 'select(.event=="tool_call" and .outcome=="error") | {ts,tool,error}'
+
+# Exceptions that escaped a tool body (server-side faults)
+jq -c 'select(.event=="tool_call" and .error_type) | {ts,tool,error}' events.jsonl
 
 # Which tools fail most, and how
 jq -r 'select(.event=="tool_call" and .outcome=="error") | "\(.tool)\t\(.error)"' events.jsonl | sort | uniq -c | sort -rn | head

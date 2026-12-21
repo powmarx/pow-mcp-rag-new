@@ -3,7 +3,7 @@
 import anyio
 
 from rag_mcp.tools import ToolContext
-from rag_mcp.tools.helpers import ToolCall, validate_path
+from rag_mcp.tools.helpers import ToolCall, guard_tool, validate_path
 
 _ctx: ToolContext | None = None
 
@@ -20,6 +20,7 @@ def register(mcp, ctx: ToolContext) -> None:
     mcp.tool()(compare_projects)
 
 
+@guard_tool
 def get_document(file_path: str, project: str) -> str:
     """
     Retrieve all indexed chunks of a specific document.
@@ -71,6 +72,7 @@ def get_document(file_path: str, project: str) -> str:
     )
 
 
+@guard_tool
 def list_projects() -> str:
     """
     List all indexed projects and their statistics.
@@ -118,6 +120,7 @@ def list_projects() -> str:
     return call.ok(len(collections_meta), "\n".join(output_parts))
 
 
+@guard_tool
 def list_files(project: str, file_type: str = "") -> str:
     """
     List all indexed files for a project, optionally filtered by type.
@@ -175,6 +178,7 @@ def list_files(project: str, file_type: str = "") -> str:
     return call.ok(len(sorted_files), "\n".join(output_parts))
 
 
+@guard_tool
 def get_project_summary(project: str) -> str:
     """
     Get a quick overview of an indexed project: description, file counts by type, total chunks.
@@ -257,6 +261,7 @@ async def compare_projects(query: str, project_a: str, project_b: str, top_k: in
     return await anyio.to_thread.run_sync(lambda: _compare_projects_sync(query, project_a, project_b, top_k))
 
 
+@guard_tool
 def _compare_projects_sync(query: str, project_a: str, project_b: str, top_k: int = 3) -> str:
     """Synchronous implementation of compare_projects (runs in thread pool)."""
     from rag_mcp.tools.search import _search_docs_sync

@@ -5,7 +5,7 @@ import anyio
 import math
 
 from rag_mcp.tools import ToolContext
-from rag_mcp.tools.helpers import ToolCall, extract_snippet
+from rag_mcp.tools.helpers import ToolCall, extract_snippet, guard_tool
 
 _ctx: ToolContext | None = None
 
@@ -39,6 +39,7 @@ async def search_docs(query: str, project: str = "", top_k: int = 5, file_type: 
     return await anyio.to_thread.run_sync(lambda: _search_docs_sync(query, project, top_k, file_type))
 
 
+@guard_tool
 def _search_docs_sync(query: str, project: str = "", top_k: int = 5, file_type: str = "") -> str:
     """Synchronous implementation of search_docs (runs in thread pool)."""
     call = ToolCall("search_docs", {"query": query, "project": project, "top_k": top_k, "file_type": file_type})
@@ -231,6 +232,7 @@ async def find_function(function_name: str, project: str = "") -> str:
     return await anyio.to_thread.run_sync(lambda: _find_function_sync(function_name, project))
 
 
+@guard_tool
 def _find_function_sync(function_name: str, project: str = "") -> str:
     """Synchronous implementation of find_function (runs in thread pool)."""
     call = ToolCall("find_function", {"function_name": function_name, "project": project})
@@ -290,6 +292,7 @@ def _find_function_sync(function_name: str, project: str = "") -> str:
     return call.ok(len(exact_matches), "\n".join(results_parts))
 
 
+@guard_tool
 def search_hex_pattern(pattern: str, project: str = "", top_k: int = 10) -> str:
     """
     Search for hex error codes or patterns in indexed documents using text matching.
@@ -400,6 +403,7 @@ def search_hex_pattern(pattern: str, project: str = "", top_k: int = 10) -> str:
     return call.ok(len(results), "\n".join(output_parts))
 
 
+@guard_tool
 def find_variable(variable_name: str, project: str = "") -> str:
     """
     Find where a specific variable, constant, enum value, or #define is defined and used.

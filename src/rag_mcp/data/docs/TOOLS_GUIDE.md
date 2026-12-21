@@ -356,10 +356,12 @@ path the chunk belongs to (e.g. `Section: Install > Quick Start`).
 ### 20. get_metrics — Live server counters
 
 **What it does:** Returns the server's in-process observability counters as a JSON document:
-tool calls per tool (count, error calls, average/max duration, zero-result calls), embedding
-failures (by kind and error type) and log-epoch backfills that updated records. Every tool
-invocation is counted, including the ones that answered with an `Error: ...` text — those land
-in `error_calls`, while `zero_result_calls` only counts successful calls that found nothing.
+tool calls per tool (count, error calls, unhandled exceptions, average/max duration, zero-result
+calls), embedding failures (by kind and error type) and log-epoch backfills that updated records.
+Every tool invocation is counted, including the ones that answered with an `Error: ...` text — those
+land in `error_calls`, while `zero_result_calls` only counts successful calls that found nothing.
+A call that failed with an exception that escaped the tool is counted in both `error_calls` and
+`unhandled_calls`.
 Counts start when the server starts and reset on restart.
 
 **When to use:** Health checks from chat ("is search returning nothing?", "are embeddings

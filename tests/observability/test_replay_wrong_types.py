@@ -172,7 +172,7 @@ def test_good_lines_around_a_bad_one_are_all_counted(tmp_path):
     assert f["process_count"] == 2, "pid of the skipped line not counted"
     assert snap["tool_calls"]["by_tool"]["search_docs"] == {
         "count": 2, "total_duration_ms": 40.0, "avg_duration_ms": 20.0, "max_duration_ms": 30.0,
-        "error_calls": 0, "zero_result_calls": 1,
+        "error_calls": 0, "unhandled_calls": 0, "zero_result_calls": 1,
     }
 
 
@@ -233,7 +233,8 @@ def test_missing_and_null_fields_keep_their_defaults(tmp_path):
     assert by_tool["search_docs"]["zero_result_calls"] == 0
     assert by_tool["search_docs"]["error_calls"] == 0
     assert by_tool["?"] == {"count": 2, "total_duration_ms": 10.0, "avg_duration_ms": 5.0,
-                            "max_duration_ms": 6.0, "error_calls": 0, "zero_result_calls": 0}
+                            "max_duration_ms": 6.0, "error_calls": 0, "unhandled_calls": 0,
+                            "zero_result_calls": 0}
     assert snap["embed_failures"]["by_kind"] == {"?": 1}
     assert snap["embed_failures"]["by_error_type"] == {"?": 1}
     assert snap["log_epoch_backfills"]["by_collection"] == {

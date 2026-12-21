@@ -48,7 +48,8 @@
     JSON events (stderr + `<storage.path>/observability/events.jsonl`) — one event per tool
     implementation run, carrying its parameters, duration, result count and an `outcome` of
     `ok` or `error`: validation failures and "not found" replies are `error`, empty answers are
-    `ok`. `search_specs` / `search_code` appear as `search_docs` (they call its implementation);
+    `ok`. An exception that escapes a tool body is logged too, as `error` with `error_type` and
+    level `ERROR`, and its traceback goes to stderr. `search_specs` / `search_code` appear as `search_docs` (they call its implementation);
     `find_function` / `compare_projects` emit their own event plus the nested `search_docs`
     events they run. Embedding failures and log-epoch backfills emit their own event types. In-process counters over these events are exposed by the `get_metrics`
     tool; the `rag-mcp get_metrics` CLI replays the JSONL file. See [OBSERVABILITY.md](OBSERVABILITY.md).
@@ -175,7 +176,7 @@ pow-mcp-rag-new/
 │       │   ├── documents.py           # get_document, list_files, get_project_summary
 │       │   ├── logs.py                # index_log_file, search_logs
 │       │   ├── metrics.py             # get_metrics (live counters; not itself logged)
-│       │   └── helpers.py             # ToolCall (one tool_call event per return path), FILE_TYPE_MAP, etc.
+│       │   └── helpers.py             # ToolCall and guard_tool (one tool_call event per return path or escaped exception), FILE_TYPE_MAP, etc.
 │       └── log/                   # Structured log indexing
 │           ├── config_models.py       # Log-specific config dataclasses
 │           ├── severity.py            # Severity normalization

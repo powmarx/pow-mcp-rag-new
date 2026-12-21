@@ -1,7 +1,7 @@
 # Plan: observability hardening
 
-Status: **P0-1, P1-1 and P1-2 implemented, and part (1) of P0-4. All other items are proposed, not
-implemented.**
+Status: **P0-1, P0-2, P1-1 and P1-2 implemented, and part (1) of P0-4. All other items are
+proposed, not implemented.**
 Assessment of the observability layer on 2026-11-06, reviewed again on 2026-11-06 and on
 2026-12-18 against the code after step 1 (see [Review log](#review-log)). Items are ordered by
 priority. IDs (`P0-1`, `P1-2`, ...) are what commits and PRs should reference. From this
@@ -44,7 +44,7 @@ Enhancements (P2, P3) are mostly about attributing latency and covering indexing
 
 | Priority | Meaning | Items | Implemented |
 |---|---|---|---|
-| **P0** | Observability breaks behaviour, or hides real failures. | 4 | 1 |
+| **P0** | Observability breaks behaviour, or hides real failures. | 4 | 2 |
 | **P1** | Wrong or misleading data in events and counters. | 4 | 2 |
 | **P2** | Missing signals that make diagnosis slow. | 8 | 0 |
 | **P3** | Hardening and deployment-specific extras. | 7 | 0 |
@@ -86,7 +86,14 @@ change]**. They need an explicit yes before implementation.
   `test_encode_reraises_original_exception_when_logging_is_broken`.
 - **Still open:** a stderr pipe that blocks instead of raising. See P0-4.
 
-### P0-2. Exceptions that escape a tool body leave no trace [confirmed]
+### P0-2. Exceptions that escape a tool body leave no trace [confirmed] [implemented]
+
+- **Status:** implemented on 2026-12-20. `guard_tool` (`tools/helpers.py`) wraps the 18 functions
+  that create a `ToolCall`, and a static test keeps it that way. Built as designed, plus: the
+  escaped-exception event has level `ERROR`, and the traceback is free text on stderr (last 4,000
+  characters, honours `RAG_OBSERVABILITY_STDERR`), not a field of the event. The FastMCP schema
+  of the wrapped tools was checked by a test. Tests:
+  `tests/observability/test_unhandled_exceptions.py`.
 
 - **What happens today:** `ToolCall` emits only from `.ok()` / `.error()`. In `mcp` 1.29.0,
   `Tool.run` raises `ToolError("Error executing tool X: ...")` and the low-level `call_tool`
@@ -558,7 +565,7 @@ that quote them (for example `test_embed_failure_log.py:223` asserts
 | 0 | Baseline | `tests/observability`: 378 passed on 2026-12-18. Run the full suite once before step 2. |
 | 1 | P0-1, P1-1, P1-2 | **Done.** |
 | 2 | P0-4 (1) | **Done.** |
-| 3 | P0-2 | Adds the `ContextVar` current-call mechanism, `error_type` and `unhandled_calls`. Rewrite the escaped-exception paragraph of `doc/OBSERVABILITY.md` ("This is the one remaining gap") and its bundled copy (via `scripts/sync_package_data.py`, `test_docs.py` checks that they match). Update the `tool-call-outcome` plan status and its pinned test. |
+| 3 | P0-2 | **Done.** |
 | 4 | P0-3 (a) | Reuses step 3's context var for `degraded`. Introduces the `WARNING` level and the `SearchDiagnostics` collector. The `stamp` stage is wired once the `docker-deploy-hardening` stamp code exists. |
 | 5 | P0-3 (b) | Separate PR. Needs the contract decision, step 3, and the updates to the pinned tests and the casepack listed in P0-3. `docker-deploy-hardening` Requirement 5 is checked against it. |
 | 6 | P0-4 (2) | The stderr writer thread and `dropped_events`. |
@@ -586,7 +593,6 @@ that quote them (for example `test_embed_failure_log.py:223` asserts
 - The full test suite.
 - Whether Kiro and VS Code always drain the server's stderr (P0-4). The hang was reproduced on
   Windows only.
-- That FastMCP builds a correct schema from a wrapped registered function (P0-2).
 - The error type and message a remote ChromaDB server (`mode: remote`, `chroma_store.py:29`)
   gives for a dimension mismatch (P0-3). `chromadb/errors.py:177` maps the HTTP error name
   `InvalidDimension` to `InvalidDimensionException`, which the classifier of P0-3(a) would word

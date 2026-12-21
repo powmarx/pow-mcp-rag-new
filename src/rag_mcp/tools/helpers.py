@@ -1,9 +1,20 @@
 """Shared helper functions used across tool modules."""
 
+import contextvars
+import functools
 import time
 from typing import Any
 
 from rag_mcp import observability
+
+# The ToolCall of the tool body that is running in this context (plan item
+# P0-2). ``ToolCall.__init__`` sets it, ``ok()`` / ``error()`` / ``unhandled()``
+# restore the previous value, and ``guard_tool`` uses it to report an exception
+# that escapes the body. Tool bodies run synchronously (directly or in an anyio
+# worker thread), so a body and its nested calls share one context.
+_current_call: contextvars.ContextVar["ToolCall | None"] = contextvars.ContextVar(
+    "rag_mcp_current_tool_call", default=None
+)
 
 
 def log_tool_call(
@@ -15,6 +26,7 @@ def log_tool_call(
     error: str | None = None,
     *,
     duration_ms: float | None = None,
+    error_type: str | None = None,
 ):
     """Log a tool invocation as one structured ``tool_call`` JSON line.
 
@@ -26,7 +38,8 @@ def log_tool_call(
     existing call sites are untouched.
     """
     observability.log_tool_call_event(
-        tool_name, params, start_time, result_count, outcome, error, duration_ms=duration_ms
+        tool_name, params, start_time, result_count, outcome, error,
+        duration_ms=duration_ms, error_type=error_type,
     )
 
 
@@ -47,22 +60,37 @@ class ToolCall:
     (``index_log_file`` prints its own total time from it).
     """
 
-    __slots__ = ("tool", "params", "start_time", "start_perf")
+    __slots__ = ("tool", "params", "start_time", "start_perf", "emitted", "_token")
 
     def __init__(self, tool: str, params: dict[str, Any]):
         self.tool = tool
         self.params = params
         self.start_time = time.time()
         self.start_perf = time.perf_counter()
+        self.emitted = False
+        self._token: contextvars.Token | None = _current_call.set(self)
 
     def elapsed_ms(self) -> float:
         """Milliseconds since construction, monotonic clock."""
         return (time.perf_counter() - self.start_perf) * 1000
 
+    def _finish(self) -> None:
+        """Mark the call as reported and make the enclosing call current again."""
+        self.emitted = True
+        token, self._token = self._token, None
+        if token is not None:
+            try:
+                _current_call.reset(token)
+            except ValueError:
+                # Created in another context (a test calling ok() from a
+                # different thread): nothing to restore here.
+                pass
+
     def ok(self, result_count: int, text: str) -> str:
         log_tool_call(
             self.tool, self.params, self.start_time, result_count, duration_ms=self.elapsed_ms()
         )
+        self._finish()
         return text
 
     def error(self, text: str) -> str:
@@ -70,7 +98,50 @@ class ToolCall:
             self.tool, self.params, self.start_time, 0,
             outcome="error", error=text, duration_ms=self.elapsed_ms(),
         )
+        self._finish()
         return text
+
+    def unhandled(self, exc: BaseException) -> None:
+        """Report an exception that escaped the tool body: one ``tool_call``
+        with ``outcome="error"``, ``error_type`` and level ``ERROR``, plus the
+        traceback on stderr. The caller re-raises the exception unchanged."""
+        error_type = type(exc).__name__
+        log_tool_call(
+            self.tool, self.params, self.start_time, 0,
+            outcome="error", error=f"{error_type}: {observability._safe_str(exc)}",
+            duration_ms=self.elapsed_ms(), error_type=error_type,
+        )
+        observability.write_traceback(self.tool, exc)
+        self._finish()
+
+
+def guard_tool(fn):
+    """Decorator for every function whose body creates a ``ToolCall``.
+
+    When an exception escapes the body, the ``ToolCall`` the body created is
+    reported with ``ToolCall.unhandled()`` (unless it already returned through
+    ``ok()`` / ``error()``) and the exception is re-raised unchanged. A nested
+    guarded call reports its own ``ToolCall`` first, so each implementation on
+    the way out emits one event, as on the success path. Only ``Exception`` is
+    reported: ``KeyboardInterrupt`` and ``SystemExit`` pass through, but the
+    current call is still restored. ``functools.wraps`` keeps the name,
+    docstring and signature, which FastMCP reads to build the tool schema.
+    """
+
+    @functools.wraps(fn)
+    def wrapper(*args: Any, **kwargs: Any):
+        before = _current_call.get()
+        try:
+            return fn(*args, **kwargs)
+        except Exception as exc:
+            call = _current_call.get()
+            if call is not None and call is not before and not call.emitted:
+                call.unhandled(exc)
+            raise
+        finally:
+            _current_call.set(before)
+
+    return wrapper
 
 
 def validate_path(file_path: str) -> str | None:

@@ -16,6 +16,8 @@ Changes since 1.2.1 (2026-08-13).
   `<storage.path>/observability/events.jsonl` (override the path with
   `RAG_OBSERVABILITY_LOG_PATH`). Each tool call records its parameters, duration, result count
   and an `ok` or `error` outcome. See `rag-mcp docs observability`.
+- An exception that escapes an MCP tool is logged as a `tool_call` event with `error_type` and
+  level `ERROR`, counted in `unhandled_calls`, and its traceback is printed to stderr.
 - `RAG_OBSERVABILITY_STDERR=0` turns off the JSON events and the observability warnings on
   stderr. The event file and `get_metrics` keep working. Use it with MCP clients that do not read
   the server's stderr, where a full pipe blocks tool calls.

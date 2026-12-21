@@ -13,7 +13,7 @@ from rag_mcp.log.timestamps import (
     parse_time_filter,
 )
 from rag_mcp.tools import ToolContext
-from rag_mcp.tools.helpers import ToolCall
+from rag_mcp.tools.helpers import ToolCall, guard_tool
 
 _ctx: ToolContext | None = None
 
@@ -249,6 +249,7 @@ async def search_logs(
     ))
 
 
+@guard_tool
 def _search_logs_sync(
     query: str = "",
     project: str = "",
@@ -456,6 +457,7 @@ async def index_log_file(
     return await anyio.to_thread.run_sync(lambda: _index_log_file_sync(file, project, time_from, time_to))
 
 
+@guard_tool
 def _index_log_file_sync(
     file: str,
     project: str = "",
