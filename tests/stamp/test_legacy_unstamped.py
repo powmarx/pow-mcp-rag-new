@@ -594,3 +594,196 @@ def test_server_background_reindex_continues_after_a_rejected_project(ws, tmp_pa
     assert "[reindex] [2/2] other: 1 chunks" in err, err
     assert "[reindex] Done: 1 chunks" in err, err
     assert ws.ids() == ["keep-0"]
+
+
+# ---------------------------------------------------------------------------
+# Task 4.1: the existing deployment (3 unstamped projects, one of them logs)
+# ---------------------------------------------------------------------------
+
+
+class LegacyDeployment:
+    """Three projects indexed by 1.2.1: collections created with
+    ``metadata={"description": ..., "hnsw:space": "cosine"}`` and no stamp,
+    holding chunks of the configured dimension in the shape the 1.2.1
+    pipeline wrote them. ``logs`` also holds a log chunk and an offset
+    tracker record."""
+
+    PROJECTS = {
+        "docs": ("documentation", "**/*.md", {"guide.md": "# Guide\n\nInstall the server.\n"}),
+        "code": ("source", "**/*.py", {"app.py": "def main():\n    return 'hello'\n"}),
+        "logs": ("documentation", "**/*.md", {"notes.md": "# Notes\n\nLog notes.\n"}),
+    }
+    LOG_TEXT = "12:00:00 INFO device started\n"
+
+    def __init__(self, tmp_path: Path):
+        self.data = tmp_path / "data"
+        self.config = tmp_path / "config.yaml"
+        self.bases = {name: tmp_path / name for name in self.PROJECTS}
+        lines = [
+            "embedding:",
+            f'  model: "{MODEL}"',
+            '  query_instruction: ""',
+            "reranker:",
+            "  enabled: false",
+            "storage:",
+            f'  path: "{self.data.as_posix()}"',
+            '  collection_prefix: "rag"',
+            "projects:",
+        ]
+        for name, (ftype, pattern, files) in self.PROJECTS.items():
+            base = self.bases[name]
+            base.mkdir()
+            for fname, text in files.items():
+                (base / fname).write_text(text, encoding="utf-8")
+            lines += [
+                f'  - name: "{name}"',
+                f'    description: "{name} project"',
+                f'    base_path: "{base.as_posix()}"',
+                "    sources:",
+                f'      - pattern: "{pattern}"',
+                f"        type: {ftype}",
+                f'        description: "{name} files"',
+            ]
+            if name == "logs":
+                (base / "app.log").write_text(self.LOG_TEXT, encoding="utf-8")
+                lines += [
+                    '      - pattern: "**/*.log"',
+                    "        type: log",
+                    '        description: "device logs"',
+                ]
+        self.config.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        self._build()
+
+    def client(self):
+        return chromadb.PersistentClient(path=str(self.data))
+
+    def _build(self):
+        reader = FileReader()
+        client = self.client()
+        for name, (ftype, pattern, files) in self.PROJECTS.items():
+            col = client.get_or_create_collection(
+                f"rag_{name}", metadata={"description": f"{name} project", "hnsw:space": "cosine"}
+            )
+            for fname in files:
+                content = reader.read(self.bases[name] / fname, self.bases[name])
+                col.add(
+                    ids=[f"{content.relative_path}::chunk_0"],
+                    embeddings=[[0.5] * DIM],
+                    documents=[f"legacy chunk of {content.relative_path}"],
+                    metadatas=[{
+                        "file_path": content.relative_path,
+                        "file_type": ftype,
+                        "file_hash": content.file_hash,
+                        "project": name,
+                        "source_description": f"{name} files",
+                        "chunk_index": 0,
+                        "total_chunks": 1,
+                    }],
+                )
+            if name == "logs":
+                size = len(self.LOG_TEXT.encode("utf-8"))
+                col.add(
+                    ids=["__offset__app.log", "app.log::log_chunk_0_0"],
+                    embeddings=[[0.0] * DIM, [0.5] * DIM],
+                    documents=["", "legacy chunk of app.log"],
+                    metadatas=[
+                        {"file_path": "app.log", "byte_offset": size, "record_type": "offset_tracker",
+                         "last_indexed_at": "2026-01-01T00:00:00Z"},
+                        {"file_path": "app.log", "file_type": "log", "project": "logs",
+                         "source_description": "device logs", "record_type": "log_event",
+                         "chunk_index": 0, "total_chunks": 0},
+                    ],
+                )
+
+    def snapshot(self) -> dict[str, dict[str, str]]:
+        """Every record id and its document, per collection."""
+        out = {}
+        for name in self.PROJECTS:
+            got = self.client().get_collection(f"rag_{name}").get(include=["documents"])
+            out[name] = dict(zip(got["ids"], got["documents"]))
+        return out
+
+
+def _search(deployment: LegacyDeployment, monkeypatch, query: str) -> tuple[str, ChromaStore]:
+    """search_docs over every project, through a store of its own (one
+    process), as the Server runs it."""
+    from rag_mcp.collection_stamp import identity_of
+    from rag_mcp.tools import ToolContext, search
+
+    loader = ConfigLoader(deployment.config)
+    config = loader.load()
+    embedder = EmbeddingGenerator(MODEL)
+    embedder.load()
+    store = ChromaStore(config.storage, identity_provider=lambda: identity_of(embedder))
+    store.connect()
+    ctx = ToolContext(
+        config=config, loader=loader, store=store, embedding_gen=embedder,
+        ensure_model_loaded=lambda: None, reindex_in_progress=lambda: False,
+        indexing_cancelled=lambda: False, set_indexing_cancelled=lambda v: None,
+        reranker=None, ensure_reranker_loaded=lambda: None,
+    )
+    monkeypatch.setattr(search, "_ctx", ctx)
+    return search._search_docs_sync(query, top_k=10), store
+
+
+def test_existing_deployment_stamps_in_place(tmp_path, monkeypatch, capsys):
+    """Row W3 for the live store: three unstamped projects whose stored
+    dimension matches the configured model are stamped in place by the next
+    index run. Nothing is re-embedded, one warning per collection, and
+    search works before and after (rows R1 and R5). Requirements 1.3, 4.2,
+    4.3, 4.7, 4.8, 4.11 and 23.18."""
+    from rag_mcp import _indexer
+
+    for name in ("RAG_CONFIG_PATH", "HF_HUB_OFFLINE"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("RAG_OBSERVABILITY_STDERR", "0")
+    _fake_embedder(monkeypatch)
+    deployment = LegacyDeployment(tmp_path)
+    before = deployment.snapshot()
+    names = list(LegacyDeployment.PROJECTS)
+
+    # Before the upgrade: every collection is unstamped and searchable (R1).
+    answer, store = _search(deployment, monkeypatch, "install")
+    for name in names:
+        col = deployment.client().get_collection(f"rag_{name}")
+        assert store.stamp_verdict(col).row == "R1"
+    assert "legacy chunk of guide.md" in answer and "legacy chunk of app.py" in answer
+    capsys.readouterr()
+
+    # The index run: one store, one process.
+    monkeypatch.setenv("RAG_CONFIG_PATH", str(deployment.config))
+    monkeypatch.setattr(sys, "argv", ["rag-mcp"])
+    _indexer._run_inline()  # no SystemExit: nothing was rejected
+    captured = capsys.readouterr()
+    out = _flat(captured.out)
+    assert "Indexing complete! Total: 0 chunks" in out, "unchanged files are not re-embedded"
+    assert _warnings(captured.err) == [
+        f"[stamp] warning: Collection 'rag_{name}' has no embedding stamp, so the model that "
+        f"produced its vectors is not recorded. This index run records it now."
+        for name in names
+    ]
+
+    # Stamped in place: same records, description kept, hnsw:space key gone,
+    # cosine still the distance function.
+    assert deployment.snapshot() == before, "no reindex: every stored record is unchanged"
+    for name in names:
+        fresh = deployment.client().get_collection(f"rag_{name}")
+        assert read_stamp(fresh.metadata) == CONFIGURED
+        assert fresh.metadata["description"] == f"{name} project"
+        assert "hnsw:space" not in fresh.metadata
+        assert fresh.configuration_json["hnsw"]["space"] == "cosine"
+
+    # A second run sees stamped collections: no warning, nothing rewritten.
+    _indexer._run_inline()
+    assert _warnings(capsys.readouterr().err) == []
+    assert deployment.snapshot() == before
+
+    # After the upgrade: searches still work and the read path takes row R5.
+    answer, store = _search(deployment, monkeypatch, "install")
+    for name in names:
+        col = deployment.client().get_collection(f"rag_{name}")
+        decision = store.stamp_verdict(col)
+        assert decision.row == "R5" and decision.reasons == {Reason.MATCH}
+    assert "legacy chunk of guide.md" in answer and "legacy chunk of app.py" in answer
+    assert _warnings(capsys.readouterr().err) == []
+
