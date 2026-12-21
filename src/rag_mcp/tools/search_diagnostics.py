@@ -1,0 +1,118 @@
+"""Failures that a search tool swallows, recorded instead of lost (plan item P0-3(a)).
+
+A search over several collections keeps going when one collection fails: the
+tool skips it and answers with the others. Before, those failures left no
+trace, so a broken collection looked like "no results". ``SearchDiagnostics``
+is the one collector of a tool invocation:
+
+* the outermost tool body creates it and passes it to every nested
+  ``_search_docs_sync`` call, so nested calls share it
+* ``record(stage, collection, exc)`` emits one ``search_degraded`` event per
+  ``(stage, collection)`` and marks the running ``ToolCall`` (and the calls
+  around it) as degraded, so its ``tool_call`` event carries ``degraded: true``
+* ``succeeded(collection)`` notes a collection that answered, for the
+  all-failed decision of P0-3(b)
+
+Nothing here changes the text a tool returns.
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Any
+
+from chromadb.errors import InvalidArgumentError, NotFoundError
+
+from rag_mcp import observability
+from rag_mcp.tools import helpers
+
+# Where a search failed. "stamp" is reserved for collections rejected by the
+# collection stamp of the docker-deploy-hardening spec: nothing records it yet.
+STAGES = ("get_collection", "collection_query", "get", "rerank", "stamp")
+
+# chromadb 1.5.9 raises InvalidArgumentError with this message when the query
+# vector length differs from the stored one. A bad ``where`` clause raises the
+# same type, so the message decides, not the type.
+_DIMENSION_RE = re.compile(r"expecting embedding with dimension of (\d+), got (\d+)")
+
+
+def classify(exc: BaseException, project: str | None = None) -> tuple[str, str]:
+    """``(reason, wording)`` for a swallowed exception. Wording only: every
+    failure is recorded whatever its reason."""
+    message = observability._safe_str(exc)
+    if isinstance(exc, InvalidArgumentError):
+        match = _DIMENSION_RE.search(message)
+        if match:
+            stored, configured = match.groups()
+            target = project or "<project>"
+            return (
+                "dimension_mismatch",
+                f"the collection stores {stored}-dimension vectors but the configured embedding "
+                f"model produces {configured}-dimension vectors. Re-index it with "
+                f"`rag-mcp index --reset --project {target}`",
+            )
+    if isinstance(exc, NotFoundError):
+        return "collection_removed", "collection removed during the query"
+    return "other", f"{type(exc).__name__}: {message}"
+
+
+def _mark_degraded() -> None:
+    """Mark the running ToolCall and every call around it as degraded: the
+    answer of each enclosing implementation includes the degraded part."""
+    call = helpers._current_call.get()
+    while call is not None:
+        call.degraded = True
+        call = call.parent
+
+
+class SearchDiagnostics:
+    """One collector per tool invocation. Not thread-safe: a tool body and its
+    nested calls run in one thread."""
+
+    def __init__(self) -> None:
+        self._records: dict[tuple[str, str], dict[str, Any]] = {}
+        self._succeeded: set[str] = set()
+
+    def record(self, stage: str, collection: Any, exc: BaseException, project: str | None = None) -> None:
+        """Record a swallowed failure. The first record of ``(stage, collection)``
+        emits one ``search_degraded`` event, later ones only mark the call
+        degraded. Never raises."""
+        try:
+            _mark_degraded()
+            name = observability._safe_str(collection) if collection is not None else ""
+            key = (stage, name)
+            if key in self._records:
+                return
+            reason, wording = classify(exc, project)
+            current = helpers._current_call.get()
+            tool = current.tool if current is not None else "?"
+            self._records[key] = {"stage": stage, "collection": name, "reason": reason}
+            observability.log_search_degraded_event(
+                tool=tool,
+                stage=stage,
+                collection=name,
+                error_type=type(exc).__name__,
+                error=f"{type(exc).__name__}: {observability._safe_str(exc)}",
+                reason=reason,
+                wording=wording,
+            )
+        except Exception:
+            # Diagnostics must never break the search they observe.
+            pass
+
+    def succeeded(self, collection: Any) -> None:
+        self._succeeded.add(observability._safe_str(collection))
+
+    @property
+    def records(self) -> list[dict[str, Any]]:
+        return list(self._records.values())
+
+    @property
+    def succeeded_collections(self) -> set[str]:
+        return set(self._succeeded)
+
+
+def collection_name(collection: Any) -> str:
+    """The ChromaDB name of a collection handle, or "" when it has none."""
+    name = getattr(collection, "name", "")
+    return name if isinstance(name, str) else observability._safe_str(name)

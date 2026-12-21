@@ -4,6 +4,7 @@ import anyio
 
 from rag_mcp.tools import ToolContext
 from rag_mcp.tools.helpers import ToolCall, guard_tool, validate_path
+from rag_mcp.tools.search_diagnostics import SearchDiagnostics
 
 _ctx: ToolContext | None = None
 
@@ -273,8 +274,10 @@ def _compare_projects_sync(query: str, project_a: str, project_b: str, top_k: in
     if not project_a or not project_b:
         return call.error("Error: both project_a and project_b are required.")
 
-    results_a = _search_docs_sync(query=query, project=project_a, top_k=top_k)
-    results_b = _search_docs_sync(query=query, project=project_b, top_k=top_k)
+    # One collector for both nested searches (plan item P0-3(a)).
+    diag = SearchDiagnostics()
+    results_a = _search_docs_sync(query=query, project=project_a, top_k=top_k, diagnostics=diag)
+    results_b = _search_docs_sync(query=query, project=project_b, top_k=top_k, diagnostics=diag)
 
     output = [
         f"Comparing: '{query}'\n",

@@ -14,6 +14,7 @@ from rag_mcp.log.timestamps import (
 )
 from rag_mcp.tools import ToolContext
 from rag_mcp.tools.helpers import ToolCall, guard_tool
+from rag_mcp.tools.search_diagnostics import SearchDiagnostics, collection_name
 
 _ctx: ToolContext | None = None
 
@@ -263,6 +264,7 @@ def _search_logs_sync(
 ) -> str:
     """Synchronous implementation of search_logs (runs in thread pool)."""
     call = ToolCall("search_logs", {"query": query, "project": project, "severity": severity, "top_k": top_k})
+    diag = SearchDiagnostics()
 
     # --- Parameter validation ---
 
@@ -322,7 +324,10 @@ def _search_logs_sync(
                 col = _ctx.store.client.get_collection(name=col_meta.name)
                 proj_name = col_meta.name.replace(f"{prefix}_", "", 1)
                 collections_to_search.append((proj_name, col))
-            except Exception:
+            except Exception as e:
+                # Recorded, but not added to ``errors``: that would change the
+                # all-failed answer below, which is part (b) of plan P0-3.
+                diag.record("get_collection", col_meta.name, e, project=col_meta.name.replace(f"{prefix}_", "", 1))
                 continue
 
     if not collections_to_search:
@@ -409,7 +414,11 @@ def _search_logs_sync(
         except Exception as e:
             print(f"[search_logs] Error querying collection {proj_name}: {e}", file=sys.stderr)
             errors.append(f"{proj_name}: {type(e).__name__}: {e}")
+            # One try also covers the epoch backfill and the query encoding:
+            # they are recorded under the stage of the path.
+            diag.record("collection_query" if has_query else "get", collection_name(col), e, project=proj_name)
             continue
+        diag.succeeded(collection_name(col))
 
     # Every collection failed: report it instead of pretending there were no matches.
     if errors and len(errors) == len(collections_to_search):

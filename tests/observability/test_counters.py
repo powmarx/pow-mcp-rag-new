@@ -23,7 +23,7 @@ from rag_mcp import observability
 from rag_mcp.embedding_generator import EmbeddingGenerator
 from rag_mcp.tools.helpers import log_tool_call
 
-SECTIONS = {"tool_calls", "embed_failures", "log_epoch_backfills"}
+SECTIONS = {"tool_calls", "embed_failures", "log_epoch_backfills", "search_degraded"}
 
 
 @pytest.fixture(autouse=True)
@@ -58,7 +58,8 @@ def test_fresh_snapshot_is_zeroed_with_documented_shape():
     assert snap["source"] == "live"
     assert set(snap["process"]) == {"pid", "started_at", "uptime_seconds"}
     assert SECTIONS <= snap.keys()
-    assert snap["tool_calls"] == {"total": 0, "errors": 0, "unhandled": 0, "by_tool": {}}
+    assert snap["tool_calls"] == {"total": 0, "errors": 0, "unhandled": 0, "degraded": 0, "by_tool": {}}
+    assert snap["search_degraded"] == {"total": 0, "by_stage": {}, "by_reason": {}}
     assert snap["embed_failures"] == {"total": 0, "by_kind": {}, "by_error_type": {}}
     assert snap["log_epoch_backfills"] == {"events": 0, "records_updated_total": 0, "by_collection": {}}
     json.dumps(snap)  # must be serialisable
@@ -109,7 +110,7 @@ def test_snapshot_by_tool_has_documented_keys(capsys):
     t = observability.get_metrics_snapshot()["tool_calls"]["by_tool"]["a"]
     assert set(t) == {
         "count", "total_duration_ms", "avg_duration_ms", "max_duration_ms", "error_calls", "unhandled_calls",
-        "zero_result_calls",
+        "zero_result_calls", "degraded_calls",
     }
 
 
@@ -236,7 +237,7 @@ def test_replay_skips_malformed_blank_and_unknown_lines(tmp_path):
     assert snap["file"]["last_ts"] == "2026-04-28T05:00:03.000Z"
     assert snap["tool_calls"]["by_tool"]["search_docs"] == {
         "count": 2, "total_duration_ms": 20.0, "avg_duration_ms": 10.0, "max_duration_ms": 10.0,
-        "error_calls": 0, "unhandled_calls": 0, "zero_result_calls": 1,
+        "error_calls": 0, "unhandled_calls": 0, "zero_result_calls": 1, "degraded_calls": 0,
     }
 
 

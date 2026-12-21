@@ -1,7 +1,7 @@
 # Plan: observability hardening
 
-Status: **P0-1, P0-2, P1-1 and P1-2 implemented, and part (1) of P0-4. All other items are
-proposed, not implemented.**
+Status: **P0-1, P0-2, P1-1 and P1-2 implemented, as well as part (a) of P0-3 and part (1) of
+P0-4. All other items are proposed, not implemented.**
 Assessment of the observability layer on 2026-11-06, reviewed again on 2026-11-06 and on
 2026-12-18 against the code after step 1 (see [Review log](#review-log)). Items are ordered by
 priority. IDs (`P0-1`, `P1-2`, ...) are what commits and PRs should reference. From this
@@ -142,6 +142,16 @@ change]**. They need an explicit yes before implementation.
 - **Effort:** M.
 
 ### P0-3. Failures are reported as empty, successful or client-error results [reproduced in part]
+
+- **Status:** part (a) implemented on 2026-12-21: `SearchDiagnostics` (`tools/search_diagnostics.py`)
+  is wired into every swallow site listed in (a)5, and `find_function` opens and reads in separate
+  `try` blocks. Tests: `tests/observability/test_search_degraded.py`, including a static check that
+  no bare `except Exception:` is left in the search bodies. Differences from (a): a record or a
+  nested error marks the running call and every call around it as degraded, not only the running
+  one. The `tool_call` event carries `degraded: true`, so replay can count `degraded_calls`.
+  `search_degraded` events are counted in a new `search_degraded` section (`total`, `by_stage`,
+  `by_reason`), and `tool_calls` gains `degraded`. The event adds `reason` and keeps the classifier
+  wording in `message`. `collection` is empty for `rerank`. Part (b) is open.
 
 Split in two on purpose: (a) adds visibility and changes nothing a client sees. (b) changes
 returned text and needs a decision. This item is the single owner of error reporting in search.
@@ -566,7 +576,7 @@ that quote them (for example `test_embed_failure_log.py:223` asserts
 | 1 | P0-1, P1-1, P1-2 | **Done.** |
 | 2 | P0-4 (1) | **Done.** |
 | 3 | P0-2 | **Done.** |
-| 4 | P0-3 (a) | Reuses step 3's context var for `degraded`. Introduces the `WARNING` level and the `SearchDiagnostics` collector. The `stamp` stage is wired once the `docker-deploy-hardening` stamp code exists. |
+| 4 | P0-3 (a) | **Done.** The `stamp` stage is wired once the `docker-deploy-hardening` stamp code exists. |
 | 5 | P0-3 (b) | Separate PR. Needs the contract decision, step 3, and the updates to the pinned tests and the casepack listed in P0-3. `docker-deploy-hardening` Requirement 5 is checked against it. |
 | 6 | P0-4 (2) | The stderr writer thread and `dropped_events`. |
 | 7 | P3-4, then P1-3 and P1-4 | P1-3 changes a documented contract and one test. P1-4 adds envelope fields. |

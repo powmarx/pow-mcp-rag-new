@@ -6,6 +6,7 @@ import math
 
 from rag_mcp.tools import ToolContext
 from rag_mcp.tools.helpers import ToolCall, extract_snippet, guard_tool
+from rag_mcp.tools.search_diagnostics import SearchDiagnostics, collection_name
 
 _ctx: ToolContext | None = None
 
@@ -39,10 +40,28 @@ async def search_docs(query: str, project: str = "", top_k: int = 5, file_type: 
     return await anyio.to_thread.run_sync(lambda: _search_docs_sync(query, project, top_k, file_type))
 
 
+def _project_of(collection_name_: str) -> str:
+    """Project name of a ChromaDB collection name (``<prefix>_<project>``)."""
+    prefix = _ctx.config.storage.collection_prefix
+    return collection_name_.replace(f"{prefix}_", "", 1)
+
+
 @guard_tool
-def _search_docs_sync(query: str, project: str = "", top_k: int = 5, file_type: str = "") -> str:
-    """Synchronous implementation of search_docs (runs in thread pool)."""
+def _search_docs_sync(
+    query: str,
+    project: str = "",
+    top_k: int = 5,
+    file_type: str = "",
+    diagnostics: SearchDiagnostics | None = None,
+) -> str:
+    """Synchronous implementation of search_docs (runs in thread pool).
+
+    ``diagnostics`` is the collector of the calling tool when this runs nested
+    (search_code, find_function, compare_projects). Without one, this call is
+    the outermost tool body and creates its own (plan item P0-3(a)).
+    """
     call = ToolCall("search_docs", {"query": query, "project": project, "top_k": top_k, "file_type": file_type})
+    diag = diagnostics if diagnostics is not None else SearchDiagnostics()
 
     # Validate query
     if not query or not query.strip():
@@ -80,7 +99,8 @@ def _search_docs_sync(query: str, project: str = "", top_k: int = 5, file_type: 
         for col_meta in collections_meta:
             try:
                 collections.append(_ctx.store.client.get_collection(name=col_meta.name))
-            except Exception:
+            except Exception as e:
+                diag.record("get_collection", col_meta.name, e, project=_project_of(col_meta.name))
                 continue
 
     if not collections:
@@ -92,6 +112,7 @@ def _search_docs_sync(query: str, project: str = "", top_k: int = 5, file_type: 
         if file_type:
             where_filter = {"file_type": file_type}
 
+        name = collection_name(collection)
         try:
             query_results = collection.query(
                 query_embeddings=[query_embedding],
@@ -99,8 +120,10 @@ def _search_docs_sync(query: str, project: str = "", top_k: int = 5, file_type: 
                 where=where_filter,
                 include=["documents", "metadatas", "distances"],
             )
-        except Exception:
+        except Exception as e:
+            diag.record("collection_query", name, e, project=project or _project_of(name))
             continue
+        diag.succeeded(name)
 
         if query_results["documents"] and query_results["documents"][0]:
             for i, doc in enumerate(query_results["documents"][0]):
@@ -135,6 +158,8 @@ def _search_docs_sync(query: str, project: str = "", top_k: int = 5, file_type: 
         except Exception as e:
             # Reranking is a best-effort enhancement — fall back to bi-encoder
             # ordering (already sorted above) rather than failing the search.
+            # The free-text line stays: people grep stderr for it.
+            diag.record("rerank", "", e)
             print(f"[search] Reranking failed, using vector-search order: {e}", file=__import__("sys").stderr)
 
     results = results[:top_k]
@@ -202,10 +227,13 @@ async def search_code(query: str, project: str = "", top_k: int = 5, headers_onl
 
 def _search_code_sync(query: str, project: str = "", top_k: int = 5, headers_only: bool = False) -> str:
     """Synchronous implementation of search_code (runs in thread pool)."""
+    # One collector for both nested searches (plan item P0-3(a)). There is no
+    # ToolCall here: search_code is logged as its nested search_docs calls.
+    diag = SearchDiagnostics()
     # Search both headers and source if not headers_only
     if not headers_only:
-        results_src = _search_docs_sync(query=query, project=project, top_k=top_k, file_type="source")
-        results_hdr = _search_docs_sync(query=query, project=project, top_k=top_k, file_type="header")
+        results_src = _search_docs_sync(query=query, project=project, top_k=top_k, file_type="source", diagnostics=diag)
+        results_hdr = _search_docs_sync(query=query, project=project, top_k=top_k, file_type="header", diagnostics=diag)
         # Combine and return (simple concatenation, both already formatted)
         if "No results" in results_src and "No results" in results_hdr:
             return f"No code results found for: '{query}'"
@@ -215,7 +243,7 @@ def _search_code_sync(query: str, project: str = "", top_k: int = 5, headers_onl
         if "No results" not in results_src:
             parts.append(results_src)
         return "\n".join(parts)
-    return _search_docs_sync(query=query, project=project, top_k=top_k, file_type="header")
+    return _search_docs_sync(query=query, project=project, top_k=top_k, file_type="header", diagnostics=diag)
 
 
 async def find_function(function_name: str, project: str = "") -> str:
@@ -241,11 +269,12 @@ def _find_function_sync(function_name: str, project: str = "") -> str:
         return call.error("Error: function_name is required.")
 
     results_parts = [f"Searching for function: '{function_name}'\n"]
+    diag = SearchDiagnostics()
 
     # Search in headers (declarations)
     header_results = _search_docs_sync(
         query=f"{function_name} function declaration",
-        project=project, top_k=3, file_type="header"
+        project=project, top_k=3, file_type="header", diagnostics=diag,
     )
     if "No results" not in header_results:
         results_parts.append("=== Declarations (headers) ===")
@@ -254,7 +283,7 @@ def _find_function_sync(function_name: str, project: str = "") -> str:
     # Search in source (implementations/calls)
     source_results = _search_docs_sync(
         query=f"{function_name} implementation call",
-        project=project, top_k=5, file_type="source"
+        project=project, top_k=5, file_type="source", diagnostics=diag,
     )
     if "No results" not in source_results:
         results_parts.append("\n=== Implementations/Calls (source) ===")
@@ -266,12 +295,16 @@ def _find_function_sync(function_name: str, project: str = "") -> str:
     exact_matches = []
 
     for col_meta in all_collections:
-        if project:
-            proj_name = col_meta.name.replace(f"{prefix}_", "", 1)
-            if proj_name != project:
-                continue
+        proj_name = col_meta.name.replace(f"{prefix}_", "", 1)
+        if project and proj_name != project:
+            continue
+        # Opening and reading are separate stages (plan item P0-3(a)).
         try:
             col = _ctx.store.client.get_collection(name=col_meta.name)
+        except Exception as e:
+            diag.record("get_collection", col_meta.name, e, project=proj_name)
+            continue
+        try:
             text_results = col.get(
                 where_document={"$contains": function_name},
                 include=["metadatas"],
@@ -281,8 +314,10 @@ def _find_function_sync(function_name: str, project: str = "") -> str:
                     fp = meta.get("file_path", "")
                     if fp not in exact_matches:
                         exact_matches.append(fp)
-        except Exception:
+        except Exception as e:
+            diag.record("get", col_meta.name, e, project=proj_name)
             continue
+        diag.succeeded(col_meta.name)
 
     if exact_matches:
         results_parts.append(f"\n=== Files containing '{function_name}' ===")
@@ -308,6 +343,7 @@ def search_hex_pattern(pattern: str, project: str = "", top_k: int = 10) -> str:
         Document chunks containing the hex pattern with file and project info
     """
     call = ToolCall("search_hex_pattern", {"pattern": pattern, "project": project})
+    diag = SearchDiagnostics()
 
     if not pattern or not pattern.strip():
         return call.error("Error: pattern is required.")
@@ -330,7 +366,8 @@ def search_hex_pattern(pattern: str, project: str = "", top_k: int = 10) -> str:
                 col = _ctx.store.client.get_collection(name=col_meta.name)
                 proj_name = col_meta.name.replace(f"{prefix}_", "", 1)
                 collections_to_search.append((proj_name, col))
-            except Exception:
+            except Exception as e:
+                diag.record("get_collection", col_meta.name, e, project=col_meta.name.replace(f"{prefix}_", "", 1))
                 continue
 
     if not collections_to_search:
@@ -357,8 +394,10 @@ def search_hex_pattern(pattern: str, project: str = "", top_k: int = 10) -> str:
                     where_document={"$contains": variant},
                     include=["documents", "metadatas"],
                 )
-            except Exception:
+            except Exception as e:
+                diag.record("get", collection_name(col), e, project=proj_name)
                 continue
+            diag.succeeded(collection_name(col))
 
             if not query_results["ids"]:
                 continue
@@ -417,6 +456,7 @@ def find_variable(variable_name: str, project: str = "") -> str:
         Files containing the variable with context snippets
     """
     call = ToolCall("find_variable", {"variable_name": variable_name, "project": project})
+    diag = SearchDiagnostics()
 
     if not variable_name or not variable_name.strip():
         return call.error("Error: variable_name is required.")
@@ -438,7 +478,8 @@ def find_variable(variable_name: str, project: str = "") -> str:
                 col = _ctx.store.client.get_collection(name=col_meta.name)
                 proj_name = col_meta.name.replace(f"{prefix}_", "", 1)
                 collections_to_search.append((proj_name, col))
-            except Exception:
+            except Exception as e:
+                diag.record("get_collection", col_meta.name, e, project=col_meta.name.replace(f"{prefix}_", "", 1))
                 continue
 
     if not collections_to_search:
@@ -453,8 +494,10 @@ def find_variable(variable_name: str, project: str = "") -> str:
                 where_document={"$contains": name},
                 include=["documents", "metadatas"],
             )
-        except Exception:
+        except Exception as e:
+            diag.record("get", collection_name(col), e, project=proj_name)
             continue
+        diag.succeeded(collection_name(col))
 
         if not query_results["ids"]:
             continue

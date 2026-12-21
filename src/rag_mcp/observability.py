@@ -30,7 +30,8 @@ Design constraints:
 Event envelope (common to all event types):
 
     ts        ISO 8601 UTC with millisecond precision, e.g. 2026-04-28T05:10:00.123Z
-    level     INFO (tool_call, log_epoch_backfill) | ERROR (embed_failure)
+    level     INFO (tool_call, log_epoch_backfill) | WARNING (search_degraded)
+              | ERROR (embed_failure, tool_call with error_type)
     event     event type discriminator, e.g. "tool_call"
     pid       OS process id (server and indexer are separate processes)
     message   human-readable one-line summary (kept so stderr stays greppable)
@@ -44,6 +45,14 @@ Event envelope (common to all event types):
     outcome       "ok" | "error" — whether the tool returned a result or an error text
     error         only when outcome == "error": the text returned to the client,
                   truncated to 500 chars
+
+``tool_call`` may also carry ``error_type`` (an exception escaped the tool
+body, level ERROR, plan P0-2) or ``degraded: true`` (an ``ok`` answer that
+skipped a failure, plan P0-3(a)).
+
+``search_degraded`` (level WARNING) adds ``tool``, ``stage``, ``collection``,
+``error_type``, ``error`` and ``reason``: one failure a search tool skipped
+(see ``rag_mcp.tools.search_diagnostics``).
 
 ``embed_failure`` (level ERROR) adds — deliberately no file/project context,
 it is emitted from inside ``EmbeddingGenerator`` which knows nothing about
@@ -459,8 +468,14 @@ def log_tool_call_event(
     *,
     duration_ms: float | None = None,
     error_type: str | None = None,
+    degraded: bool = False,
 ) -> dict[str, Any]:
     """Emit one ``tool_call`` event.
+
+    ``degraded`` marks a successful answer that is incomplete: a search
+    swallowed a failure (``search_degraded`` event) or a nested call returned
+    an error (plan item P0-3(a)). It adds ``degraded: true`` to an ``ok``
+    record and is ignored on an ``error`` record.
 
     ``error_type`` marks an exception that escaped the tool body (plan item
     P0-2, see ``ToolCall.unhandled``): the record gets ``error_type`` and
@@ -500,14 +515,52 @@ def log_tool_call_event(
         message = f"{head} -> error in {duration_ms:.0f}ms: {first_line}"
         return emit("tool_call", message, **fields)
     message = f"{head} -> {result_count} results in {duration_ms:.0f}ms"
+    fields = {
+        "tool": tool,
+        "params": safe_params,
+        "duration_ms": duration_ms,
+        "result_count": result_count,
+        "outcome": "ok",
+    }
+    if degraded:
+        fields["degraded"] = True
+        message += " (degraded)"
+    return emit("tool_call", message, **fields)
+
+
+# ---------------------------------------------------------------------------
+# Event: search_degraded
+# ---------------------------------------------------------------------------
+
+
+@_never_raises
+def log_search_degraded_event(
+    tool: str,
+    stage: str,
+    collection: str,
+    error_type: str,
+    error: str,
+    reason: str,
+    wording: str,
+) -> dict[str, Any]:
+    """Emit one ``search_degraded`` event (level ``WARNING``): a search tool
+    swallowed a failure and answered with the other collections (plan item
+    P0-3(a)). ``reason`` is ``dimension_mismatch``, ``collection_removed`` or
+    ``other``. ``wording`` is the human-readable explanation, kept in
+    ``message``. ``collection`` is empty for the ``rerank`` stage."""
+    error_text = _truncate(_safe_str(error), MAX_ERROR_CHARS)
+    where = f" on {collection}" if collection else ""
+    message = _truncate(f"{tool}: {stage} failed{where}: {_safe_str(wording)}", MAX_ERROR_CHARS)
     return emit(
-        "tool_call",
+        "search_degraded",
         message,
+        level="WARNING",
         tool=tool,
-        params=safe_params,
-        duration_ms=duration_ms,
-        result_count=result_count,
-        outcome="ok",
+        stage=stage,
+        collection=collection,
+        error_type=error_type,
+        error=error_text,
+        reason=reason,
     )
 
 
@@ -589,7 +642,7 @@ _PROCESS_STARTED_AT = time.time()
 _PROCESS_STARTED_PERF = time.perf_counter()
 
 
-_COUNTED_EVENTS = ("tool_call", "embed_failure", "log_epoch_backfill")
+_COUNTED_EVENTS = ("tool_call", "embed_failure", "log_epoch_backfill", "search_degraded")
 
 
 class _InvalidField(ValueError):
@@ -637,6 +690,13 @@ def _count_field(record: dict[str, Any], field: str, default: int | None) -> int
     return value
 
 
+def _optional_bool_field(record: dict[str, Any], field: str) -> bool | None:
+    value = record.get(field)
+    if value is None or isinstance(value, bool):
+        return value
+    raise _InvalidField(field, "a boolean", value)
+
+
 def _optional_str_field(record: dict[str, Any], field: str) -> str | None:
     value = record.get(field)
     if value is None or isinstance(value, str):
@@ -660,7 +720,11 @@ def _parse_counted(record: dict[str, Any]) -> tuple[str, tuple] | None:
             # Present only when an exception escaped the tool body (P0-2).
             # Records written before it existed replay as handled errors.
             _optional_str_field(record, "error_type") is not None,
+            # Present (true) only on an incomplete successful answer (P0-3(a)).
+            _optional_bool_field(record, "degraded") is True,
         )
+    if event == "search_degraded":
+        return event, (_name_field(record, "stage"), _name_field(record, "reason"))
     if event == "embed_failure":
         return event, (_name_field(record, "kind"), _name_field(record, "error_type"))
     if event == "log_epoch_backfill":
@@ -692,6 +756,8 @@ class _Counters:
             self._embed_failures_by_kind: dict[str, int] = {}
             self._embed_failures_by_error_type: dict[str, int] = {}
             self._backfills_by_collection: dict[str, dict[str, int]] = {}
+            self._degraded_by_stage: dict[str, int] = {}
+            self._degraded_by_reason: dict[str, int] = {}
 
     def ingest(self, record: dict[str, Any]) -> bool:
         """Fold one event record into the counters. Returns False, counting
@@ -707,7 +773,7 @@ class _Counters:
         event, values = parsed
         with self._lock:
             if event == "tool_call":
-                tool, duration, result_count, is_error, has_error_type = values
+                tool, duration, result_count, is_error, has_error_type, degraded = values
                 t = self._tool_calls.setdefault(
                     tool,
                     {
@@ -717,6 +783,7 @@ class _Counters:
                         "error_calls": 0,
                         "unhandled_calls": 0,
                         "zero_result_calls": 0,
+                        "degraded_calls": 0,
                     },
                 )
                 t["count"] += 1
@@ -727,10 +794,18 @@ class _Counters:
                     # A subset of error_calls: the exception escaped the body.
                     if has_error_type:
                         t["unhandled_calls"] += 1
-                elif result_count == 0:
-                    # Only successful calls count as "zero result": an error is
-                    # not an empty answer.
-                    t["zero_result_calls"] += 1
+                else:
+                    if result_count == 0:
+                        # Only successful calls count as "zero result": an
+                        # error is not an empty answer.
+                        t["zero_result_calls"] += 1
+                    if degraded:
+                        # Successful but incomplete. Can overlap zero_result_calls.
+                        t["degraded_calls"] += 1
+            elif event == "search_degraded":
+                stage, reason = values
+                self._degraded_by_stage[stage] = self._degraded_by_stage.get(stage, 0) + 1
+                self._degraded_by_reason[reason] = self._degraded_by_reason.get(reason, 0) + 1
             elif event == "embed_failure":
                 kind, error_type = values
                 self._embed_failures_by_kind[kind] = self._embed_failures_by_kind.get(kind, 0) + 1
@@ -757,6 +832,7 @@ class _Counters:
                     "error_calls": t["error_calls"],
                     "unhandled_calls": t["unhandled_calls"],
                     "zero_result_calls": t["zero_result_calls"],
+                    "degraded_calls": t["degraded_calls"],
                 }
             by_collection = {c: dict(v) for c, v in sorted(self._backfills_by_collection.items())}
             return {
@@ -764,7 +840,13 @@ class _Counters:
                     "total": sum(t["count"] for t in by_tool.values()),
                     "errors": sum(t["error_calls"] for t in by_tool.values()),
                     "unhandled": sum(t["unhandled_calls"] for t in by_tool.values()),
+                    "degraded": sum(t["degraded_calls"] for t in by_tool.values()),
                     "by_tool": by_tool,
+                },
+                "search_degraded": {
+                    "total": sum(self._degraded_by_stage.values()),
+                    "by_stage": dict(sorted(self._degraded_by_stage.items())),
+                    "by_reason": dict(sorted(self._degraded_by_reason.items())),
                 },
                 "embed_failures": {
                     "total": sum(self._embed_failures_by_kind.values()),
@@ -902,6 +984,14 @@ def format_metrics_text(snapshot: dict[str, Any]) -> str:
                 f"  {tool:<24} {t['count']:>6} {t.get('error_calls', 0):>6} {t['avg_duration_ms']:>9.1f} "
                 f"{t['max_duration_ms']:>9.1f} {t['zero_result_calls']:>12}"
             )
+
+    sd = snapshot.get("search_degraded") or {}
+    if sd.get("total"):
+        degraded_calls = tc.get("degraded", 0)
+        out.append("")
+        out.append(f"Search degraded: {sd['total']} event(s), {degraded_calls} degraded call(s)")
+        out.append("  by stage : " + ", ".join(f"{k}={v}" for k, v in sd["by_stage"].items()))
+        out.append("  by reason: " + ", ".join(f"{k}={v}" for k, v in sd["by_reason"].items()))
 
     ef = snapshot["embed_failures"]
     out.append("")

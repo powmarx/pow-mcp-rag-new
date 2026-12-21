@@ -1,7 +1,7 @@
 # Observability Guide
 
-The server and the indexer emit **structured JSON events** for tool calls, embedding failures
-and log-epoch backfills, and keep **in-process counters** over them. Everything is stdlib-only:
+The server and the indexer emit **structured JSON events** for tool calls, search failures that
+a tool skips, embedding failures and log-epoch backfills, and keep **in-process counters** over them. Everything is stdlib-only:
 no Prometheus, no agent, no daemon — one JSON line per event on stderr, the same line appended
 to a JSONL file, and a `get_metrics` MCP tool / `rag-mcp get_metrics` CLI command to read the
 numbers back.
@@ -79,8 +79,8 @@ Every record carries the same **envelope**:
 | Field | Type | Meaning |
 |---|---|---|
 | `ts` | string | UTC timestamp, ISO 8601 with milliseconds: `2026-04-28T05:10:00.123Z` |
-| `level` | string | `INFO` or `ERROR` |
-| `event` | string | Event type: `tool_call`, `embed_failure` or `log_epoch_backfill` |
+| `level` | string | `INFO`, `WARNING` or `ERROR` |
+| `event` | string | Event type: `tool_call`, `search_degraded`, `embed_failure` or `log_epoch_backfill` |
 | `pid` | int | OS process id — the server and the indexer are separate processes writing to the same file |
 | `message` | string | Human-readable one-line summary. Kept so `grep`/`tail` on stderr still reads naturally. |
 
@@ -103,6 +103,7 @@ their own name: `get_metrics` (deliberately not logged, see below), and `search_
 | `outcome` | string | `ok` — the tool returned an answer (possibly an empty one); `error` — the tool returned an error text to the client (invalid input, unknown project, ChromaDB call failed, …), or an exception escaped the tool body (see `error_type`) |
 | `error` | string | **Only when `outcome` is `error`.** The exact text returned to the client, truncated to 500 characters (`"..."` appended). |
 | `error_type` | string | **Only for an exception that escaped the tool body.** The exception class name, e.g. `RuntimeError`. `error` is then `<Type>: <message>`, truncated to 500 characters, and `level` is `ERROR`. |
+| `degraded` | bool | **Only on an `ok` record, and only when `true`.** The answer is incomplete: the search skipped a collection or a stage that failed (see `search_degraded`), or a nested implementation returned an error (for example the `search_docs` run inside `find_function` answered `Error: Project ... not found`). `message` ends with `(degraded)`. |
 
 Success:
 
@@ -156,6 +157,37 @@ file. The exception then reaches the client unchanged: the MCP SDK returns it as
 (`isError: true`, text `Error executing tool <name>: <message>`). With nested implementations, each
 one on the way out emits its own event: a failure inside the `search_docs` run of `find_function`
 emits a `search_docs` event and a `find_function` event.
+
+### `search_degraded` (level `WARNING`)
+
+A search tool that fails on one collection skips it and answers with the others. This event
+records each failure it skipped, so a broken collection no longer looks like "no results". The
+answer text does not change.
+
+One event per tool call, stage and collection: a tool that hits the same failure several times
+(the six variants of `search_hex_pattern`, the two nested `search_docs` runs of `search_code`)
+emits it once. Nested implementations share one record, and the event's `tool` is the
+implementation where the failure happened. The `tool_call` of that answer, and of every
+implementation around it, carries `degraded: true`.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `tool` | string | Implementation where the failure happened, e.g. `search_docs` |
+| `stage` | string | `get_collection` (opening a collection), `collection_query` (vector query), `get` (text match in `find_function`, `search_hex_pattern`, `find_variable` and filter-only `search_logs`) or `rerank`. `stamp` is reserved and not emitted yet. |
+| `collection` | string | ChromaDB collection name, e.g. `rag_logs`. Empty for `rerank`. |
+| `error_type` | string | Exception class name |
+| `error` | string | `<Type>: <message>`, truncated to 500 characters |
+| `reason` | string | `dimension_mismatch` (the collection was indexed with a model of another vector size), `collection_removed` (deleted while the query ran) or `other` |
+
+`message` carries a readable explanation. For `dimension_mismatch` it names both vector sizes and
+the command that rebuilds the collection:
+
+```json
+{"ts":"2026-12-21T12:29:14.831Z","level":"WARNING","event":"search_degraded","pid":64276,"message":"search_docs: collection_query failed on rag_legacy: the collection stores 384-dimension vectors but the configured embedding model produces 1024-dimension vectors. Re-index it with `rag-mcp index --reset --project legacy`","tool":"search_docs","stage":"collection_query","collection":"rag_legacy","error_type":"InvalidArgumentError","error":"InvalidArgumentError: Collection expecting embedding with dimension of 384, got 1024","reason":"dimension_mismatch"}
+```
+
+A failure while listing the collections, and any failure in `list_projects`, is not recorded
+here: it escapes the tool and is logged as a `tool_call` with `error_type`.
 
 ### `embed_failure` (level `ERROR`)
 
@@ -213,11 +245,15 @@ that holds them, live in memory only, and reset when the process exits.
 | `tool_calls` | `total` | Number of `tool_call` events, `ok` or `error` (one per tool implementation run — see *Nesting* above; `get_metrics` is never counted) |
 | | `errors` | Number of `tool_call` events with `outcome == "error"` |
 | | `unhandled` | Number of `tool_call` events with `error_type` set, i.e. exceptions that escaped a tool body. A subset of `errors`. |
+| | `degraded` | Number of `ok` `tool_call` events with `degraded: true` |
 | | `by_tool.<tool>.count` | Calls per tool, `ok` and `error` alike |
 | | `by_tool.<tool>.total_duration_ms` / `avg_duration_ms` / `max_duration_ms` | Duration statistics per tool, over **all** calls. Note that error returns are usually sub-millisecond and pull the average down. |
 | | `by_tool.<tool>.error_calls` | Calls with `outcome == "error"` — a misbehaving client (wrong project names, empty queries) or a failing store shows up here |
 | | `by_tool.<tool>.unhandled_calls` | Calls whose exception escaped the tool body. A subset of `error_calls`. A non-zero value points at a server-side fault, not at the client. |
+| | `by_tool.<tool>.degraded_calls` | **Successful** calls whose answer is incomplete (`degraded: true`). Can overlap `zero_result_calls`: a degraded search may find nothing. |
 | | `by_tool.<tool>.zero_result_calls` | **Successful** calls (`outcome == "ok"`) that reported `result_count == 0` — a cheap "is search returning nothing?" signal. Errors are *not* counted here; `error_calls` and `zero_result_calls` are disjoint subsets of `count`. Ignore it for `compare_projects`, which always reports `0` (see `result_count` above). |
+| `search_degraded` | `total` | Number of `search_degraded` events |
+| | `by_stage` / `by_reason` | The same, split by stage and by reason |
 | `embed_failures` | `total` | Number of `embed_failure` events |
 | | `by_kind` | Split `documents` / `query` |
 | | `by_error_type` | Split by exception class |
@@ -261,6 +297,7 @@ embedding failures since the server started?".
     "total": 4,
     "errors": 1,
     "unhandled": 0,
+    "degraded": 0,
     "by_tool": {
       "search_logs": {
         "count": 4,
@@ -269,9 +306,15 @@ embedding failures since the server started?".
         "max_duration_ms": 26.1,
         "error_calls": 1,
         "unhandled_calls": 0,
-        "zero_result_calls": 1
+        "zero_result_calls": 1,
+        "degraded_calls": 0
       }
     }
+  },
+  "search_degraded": {
+    "total": 0,
+    "by_stage": {},
+    "by_reason": {}
   },
   "embed_failures": {
     "total": 1,
@@ -335,6 +378,9 @@ process — hence `2 process(es)` and `Embed failures: 2` vs the tool's `1`.)
 When some of the errors were exceptions that escaped a tool body, the line reads
 `Tool calls: 4 (2 errors, 1 unhandled)`.
 
+When the session has `search_degraded` events, a `Search degraded:` block with the number of
+events, the degraded calls and the split by stage and reason appears after the tool table.
+
 JSON report — identical sections, `file` instead of `process`:
 
 ```json
@@ -351,6 +397,7 @@ JSON report — identical sections, `file` instead of `process`:
     "process_count": 2
   },
   "tool_calls": { "...": "same shape as the MCP tool" },
+  "search_degraded": { "...": "..." },
   "embed_failures": { "...": "..." },
   "log_epoch_backfills": { "...": "..." }
 }
@@ -386,6 +433,7 @@ Replay rules:
   vice versa, still agree on `count`; only `error_calls` is `0` for the old records.
 - `tool_call` records without `error_type`, written before it existed, replay as handled errors,
   so `unhandled_calls` is `0` for them.
+- `tool_call` records without `degraded` replay as complete answers.
 - A missing file prints `(file not found — nothing has been logged yet)` and all-zero counters.
 - Replaying never touches the live counters of any process.
 
@@ -433,6 +481,9 @@ tac events.jsonl | jq -c 'select(.event=="tool_call" and .outcome=="error") | {t
 
 # Exceptions that escaped a tool body (server-side faults)
 jq -c 'select(.event=="tool_call" and .error_type) | {ts,tool,error}' events.jsonl
+
+# Collections a search skipped, and why
+jq -c 'select(.event=="search_degraded") | {ts,tool,stage,collection,reason}' events.jsonl
 
 # Which tools fail most, and how
 jq -r 'select(.event=="tool_call" and .outcome=="error") | "\(.tool)\t\(.error)"' events.jsonl | sort | uniq -c | sort -rn | head

@@ -361,7 +361,8 @@ calls), embedding failures (by kind and error type) and log-epoch backfills that
 Every tool invocation is counted, including the ones that answered with an `Error: ...` text — those
 land in `error_calls`, while `zero_result_calls` only counts successful calls that found nothing.
 A call that failed with an exception that escaped the tool is counted in both `error_calls` and
-`unhandled_calls`.
+`unhandled_calls`. Successful answers that skipped a failing collection are counted in
+`degraded_calls`, and each skipped failure is a `search_degraded` event.
 Counts start when the server starts and reset on restart.
 
 **When to use:** Health checks from chat ("is search returning nothing?", "are embeddings

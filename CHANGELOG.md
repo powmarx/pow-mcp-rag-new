@@ -16,6 +16,9 @@ Changes since 1.2.1 (2026-08-13).
   `<storage.path>/observability/events.jsonl` (override the path with
   `RAG_OBSERVABILITY_LOG_PATH`). Each tool call records its parameters, duration, result count
   and an `ok` or `error` outcome. See `rag-mcp docs observability`.
+- A search that skips a failing collection records it: one `search_degraded` event per failure
+  (stage, collection, reason) and `degraded: true` on the `tool_call` of the answer, counted in
+  `degraded_calls`. The answer text does not change.
 - An exception that escapes an MCP tool is logged as a `tool_call` event with `error_type` and
   level `ERROR`, counted in `unhandled_calls`, and its traceback is printed to stderr.
 - `RAG_OBSERVABILITY_STDERR=0` turns off the JSON events and the observability warnings on

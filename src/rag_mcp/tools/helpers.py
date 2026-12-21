@@ -27,6 +27,7 @@ def log_tool_call(
     *,
     duration_ms: float | None = None,
     error_type: str | None = None,
+    degraded: bool = False,
 ):
     """Log a tool invocation as one structured ``tool_call`` JSON line.
 
@@ -39,7 +40,7 @@ def log_tool_call(
     """
     observability.log_tool_call_event(
         tool_name, params, start_time, result_count, outcome, error,
-        duration_ms=duration_ms, error_type=error_type,
+        duration_ms=duration_ms, error_type=error_type, degraded=degraded,
     )
 
 
@@ -60,7 +61,7 @@ class ToolCall:
     (``index_log_file`` prints its own total time from it).
     """
 
-    __slots__ = ("tool", "params", "start_time", "start_perf", "emitted", "_token")
+    __slots__ = ("tool", "params", "start_time", "start_perf", "emitted", "degraded", "parent", "_token")
 
     def __init__(self, tool: str, params: dict[str, Any]):
         self.tool = tool
@@ -68,6 +69,11 @@ class ToolCall:
         self.start_time = time.time()
         self.start_perf = time.perf_counter()
         self.emitted = False
+        # Set when the answer is incomplete: a swallowed failure was recorded
+        # (SearchDiagnostics) or a nested call returned an error (plan P0-3(a)).
+        self.degraded = False
+        # The call this one runs inside (find_function -> search_docs), if any.
+        self.parent: "ToolCall | None" = _current_call.get()
         self._token: contextvars.Token | None = _current_call.set(self)
 
     def elapsed_ms(self) -> float:
@@ -88,7 +94,8 @@ class ToolCall:
 
     def ok(self, result_count: int, text: str) -> str:
         log_tool_call(
-            self.tool, self.params, self.start_time, result_count, duration_ms=self.elapsed_ms()
+            self.tool, self.params, self.start_time, result_count,
+            duration_ms=self.elapsed_ms(), degraded=self.degraded,
         )
         self._finish()
         return text
@@ -98,6 +105,12 @@ class ToolCall:
             self.tool, self.params, self.start_time, 0,
             outcome="error", error=text, duration_ms=self.elapsed_ms(),
         )
+        # A nested implementation that answers with an error leaves the
+        # enclosing answers incomplete (find_function, compare_projects).
+        outer = self.parent
+        while outer is not None:
+            outer.degraded = True
+            outer = outer.parent
         self._finish()
         return text
 
