@@ -393,6 +393,36 @@ use the CLI (`rag-mcp get_metrics`), which replays the JSONL event log on disk i
 
 ---
 
+## When a collection fails
+
+The search tools (`search_docs`, `search_specs`, `search_code`, `find_function`,
+`search_hex_pattern`, `find_variable`, `search_logs`, `compare_projects`) and `list_projects` keep
+going when one collection fails and answer with the others.
+
+- **Some collections failed:** the answer is the usual one, followed by the collections that were
+  skipped, one line each:
+
+  ```
+  Collections skipped because the search failed:
+  rag_legacy: the collection stores 384-dimension vectors but the configured embedding model produces 1024-dimension vectors. Re-index it with `rag-mcp index --reset --project legacy`
+  ```
+- **Every collection failed:** the tool answers with an error instead of "No results found":
+
+  ```
+  Error: search_docs failed for all collections.
+  rag_docs: RuntimeError: database is locked
+  rag_legacy: RuntimeError: database is locked
+  ```
+- **`compare_projects`:** a project whose collection failed shows `Error: the search failed.` and
+  its line under its own header. Both projects failing is the error above.
+- **A store failure is not "not found":** a locked, corrupt or unreachable ChromaDB is reported as
+  a failure, not as `Project '...' not found`. Tools other than the searches return the MCP error
+  result.
+
+Each line is cut to 500 characters. A reranker failure never adds a line: the results keep the
+vector-search order. Every skipped failure is also a `search_degraded` event (see
+[OBSERVABILITY.md](OBSERVABILITY.md)).
+
 ## Tips
 
 - **Be specific:** "How does CmdDispense handle full rejection cassettes?" works better than "dispense"

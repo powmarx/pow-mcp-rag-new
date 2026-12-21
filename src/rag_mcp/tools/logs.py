@@ -310,8 +310,16 @@ def _search_logs_sync(
     top_k = max(1, min(top_k, 50))
 
     # --- Determine collections to search ---
+    # ChromaDB names of the collections that failed in this call (P0-3(b)).
+    failed: list[str] = []
     if project:
-        collection = _ctx.store.get_collection(project)
+        try:
+            collection = _ctx.store.get_collection(project)
+        except Exception as e:
+            # Not "not found": the store failed (P0-3(b)2).
+            name = f"{_ctx.config.storage.collection_prefix}_{project}"
+            diag.record("get_collection", name, e, project=project)
+            return call.error(diag.all_failed_text("search_logs", [name]))
         if collection is None:
             return call.error(f"Error: Project '{project}' not found. Use list_projects() to see available projects.")
         collections_to_search = [(project, collection)]
@@ -325,12 +333,14 @@ def _search_logs_sync(
                 proj_name = col_meta.name.replace(f"{prefix}_", "", 1)
                 collections_to_search.append((proj_name, col))
             except Exception as e:
-                # Recorded, but not added to ``errors``: that would change the
-                # all-failed answer below, which is part (b) of plan P0-3.
                 diag.record("get_collection", col_meta.name, e, project=col_meta.name.replace(f"{prefix}_", "", 1))
+                failed.append(col_meta.name)
                 continue
 
     if not collections_to_search:
+        if failed:
+            # Collections were listed but none could be opened.
+            return call.error(diag.all_failed_text("search_logs", failed))
         return call.error("No indexed collections found. Run 'python indexer.py' first.")
 
     # --- Build where clause ---
@@ -347,7 +357,7 @@ def _search_logs_sync(
 
     # --- Execute query ---
     all_results = []
-    errors: list[str] = []
+    succeeded_here = False
 
     for proj_name, col in collections_to_search:
         try:
@@ -413,16 +423,17 @@ def _search_logs_sync(
                         })
         except Exception as e:
             print(f"[search_logs] Error querying collection {proj_name}: {e}", file=sys.stderr)
-            errors.append(f"{proj_name}: {type(e).__name__}: {e}")
             # One try also covers the epoch backfill and the query encoding:
             # they are recorded under the stage of the path.
             diag.record("collection_query" if has_query else "get", collection_name(col), e, project=proj_name)
+            failed.append(collection_name(col))
             continue
         diag.succeeded(collection_name(col))
+        succeeded_here = True
 
     # Every collection failed: report it instead of pretending there were no matches.
-    if errors and len(errors) == len(collections_to_search):
-        return call.error("Error: search_logs failed for all collections.\n" + "\n".join(errors))
+    if failed and not succeeded_here:
+        return call.error(diag.all_failed_text("search_logs", failed))
 
     # --- Post-filter for error_code_pattern (prefix match) ---
     if error_code_pattern:
@@ -441,7 +452,7 @@ def _search_logs_sync(
 
     all_results = all_results[:top_k]
 
-    return call.ok(len(all_results), _format_log_results(all_results))
+    return call.ok(len(all_results), _format_log_results(all_results) + diag.partial_block(failed))
 
 
 async def index_log_file(

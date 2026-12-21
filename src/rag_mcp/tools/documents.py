@@ -94,10 +94,18 @@ def list_projects() -> str:
     output_parts.append("Indexed Projects:\n")
     prefix = _ctx.config.storage.collection_prefix
 
+    # One broken collection must not hide the others (plan item P0-3(b)5).
+    diag = SearchDiagnostics()
+    failed: list[str] = []
     for col_meta in collections_meta:
-        collection = _ctx.store.client.get_collection(name=col_meta.name)
-        count = collection.count()
         project_name = col_meta.name.replace(f"{prefix}_", "", 1)
+        try:
+            collection = _ctx.store.client.get_collection(name=col_meta.name)
+            count = collection.count()
+        except Exception as e:
+            diag.record("get_collection", col_meta.name, e, project=project_name)
+            failed.append(col_meta.name)
+            continue
 
         # Find project description from config and check if removed
         description = ""
@@ -118,7 +126,9 @@ def list_projects() -> str:
             f"    Indexed chunks: {count}\n"
         )
 
-    return call.ok(len(collections_meta), "\n".join(output_parts))
+    if failed and len(failed) == len(collections_meta):
+        return call.error(diag.all_failed_text("list_projects", failed))
+    return call.ok(len(collections_meta), "\n".join(output_parts) + diag.partial_block(failed))
 
 
 @guard_tool
@@ -276,8 +286,23 @@ def _compare_projects_sync(query: str, project_a: str, project_b: str, top_k: in
 
     # One collector for both nested searches (plan item P0-3(a)).
     diag = SearchDiagnostics()
-    results_a = _search_docs_sync(query=query, project=project_a, top_k=top_k, diagnostics=diag)
-    results_b = _search_docs_sync(query=query, project=project_b, top_k=top_k, diagnostics=diag)
+    results_a = _search_docs_sync(
+        query=query, project=project_a, top_k=top_k, diagnostics=diag, client_tool="compare_projects",
+    )
+    run_a = diag.calls[-1]
+    results_b = _search_docs_sync(
+        query=query, project=project_b, top_k=top_k, diagnostics=diag, client_tool="compare_projects",
+    )
+    run_b = diag.calls[-1]
+    if run_a.all_failed and run_b.all_failed:
+        return call.error(diag.all_failed_text("compare_projects"))
+    # A side whose collection failed shows that failure, not a text written
+    # for another tool (plan item P0-3(b)3). An input error (unknown project)
+    # stays as the nested search answered it.
+    if run_a.all_failed:
+        results_a = "Error: the search failed.\n" + "\n".join(diag.lines(run_a.failed_collections))
+    if run_b.all_failed:
+        results_b = "Error: the search failed.\n" + "\n".join(diag.lines(run_b.failed_collections))
 
     output = [
         f"Comparing: '{query}'\n",

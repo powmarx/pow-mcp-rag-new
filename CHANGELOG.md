@@ -58,8 +58,25 @@ Changes since 1.2.1 (2026-08-13).
   (`#`) and underlined (RST and plain-text) headings with their section.
 - `sentence-transformers` is capped below 6. Version 6.0 is a new major release and has not been
   tested with this project.
+- Search tools report the collections they could not search. When every targeted collection
+  fails, the tool answers `Error: <tool> failed for all collections.` with one line per
+  collection, instead of `No results found` or `No indexed collections found`. When only some
+  fail, the answer is followed by `Collections skipped because the search failed:` and one line
+  per collection. This applies to `search_docs`, `search_specs`, `search_code`, `find_function`,
+  `search_hex_pattern`, `find_variable`, `search_logs`, `compare_projects` and `list_projects`.
+- A ChromaDB failure (locked, corrupt, unreachable) is no longer reported as "Project not found".
+  The search tools report it as above. Other tools return the MCP error result, and the failure
+  is logged as a `tool_call` with `error_type`. `clear_project_index` reports a failed delete as
+  an error, and `rag-mcp index --reset` stops on it instead of continuing.
+- `search_logs` error lines name the ChromaDB collection (for example `rag_logs`) instead of the
+  project, and each line is cut to 500 characters.
 
 ### Fixed
+
+- `find_function` and `search_code` no longer repeat an error text (unknown project, empty query)
+  inside their answer. They return it once, as an error.
+- `search_code` and `find_function` no longer drop half of the answer when a result chunk
+  contains the words "No results".
 
 - `search_logs` ignored `time_range_start` and `time_range_end`. The filters now work, and logs
   indexed by older versions are upgraded in place on the first time-filtered search, with no

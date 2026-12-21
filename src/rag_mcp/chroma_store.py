@@ -10,6 +10,7 @@ import time
 from pathlib import Path
 
 import chromadb
+from chromadb.errors import NotFoundError
 
 from rag_mcp import observability
 from rag_mcp.config_loader import StorageConfig
@@ -45,19 +46,26 @@ class ChromaStore:
         )
 
     def get_collection(self, project_name: str):
-        """Get an existing collection. Returns None if not found."""
+        """Get an existing collection. Returns None if it does not exist.
+
+        Only ``NotFoundError`` means "does not exist" (chromadb 1.5.9 raises it
+        for a missing name and for a name it cannot accept). Any other error
+        (locked, corrupt, unreachable remote) propagates, so it is no longer
+        reported as "Project not found" (plan item P0-3(b)2).
+        """
         collection_name = self._collection_name(project_name)
         try:
             return self.client.get_collection(name=collection_name)
-        except (ValueError, Exception):
+        except NotFoundError:
             return None
 
     def delete_collection(self, project_name: str) -> None:
-        """Delete a project's collection (for --reset)."""
+        """Delete a project's collection (for --reset). A collection that does
+        not exist is not an error. Any other failure propagates."""
         collection_name = self._collection_name(project_name)
         try:
             self.client.delete_collection(collection_name)
-        except (ValueError, Exception):
+        except NotFoundError:
             pass
 
     def list_collections(self) -> list:

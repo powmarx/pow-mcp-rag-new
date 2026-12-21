@@ -162,7 +162,9 @@ emits a `search_docs` event and a `find_function` event.
 
 A search tool that fails on one collection skips it and answers with the others. This event
 records each failure it skipped, so a broken collection no longer looks like "no results". The
-answer text does not change.
+answer lists it too: a successful answer ends with `Collections skipped because the search
+failed:` and one line per collection, and when every collection failed the tool answers
+`Error: <tool> failed for all collections.` (see the tools guide, *When a collection fails*).
 
 One event per tool call, stage and collection: a tool that hits the same failure several times
 (the six variants of `search_hex_pattern`, the two nested `search_docs` runs of `search_code`)

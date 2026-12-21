@@ -53,15 +53,24 @@ def _search_docs_sync(
     top_k: int = 5,
     file_type: str = "",
     diagnostics: SearchDiagnostics | None = None,
+    client_tool: str = "search_docs",
 ) -> str:
     """Synchronous implementation of search_docs (runs in thread pool).
 
     ``diagnostics`` is the collector of the calling tool when this runs nested
     (search_code, find_function, compare_projects). Without one, this call is
     the outermost tool body and creates its own (plan item P0-3(a)).
+
+    Nested, it answers for its caller (plan item P0-3(b)): it never appends
+    the skipped-collection lines (the caller appends them once), and the
+    caller reads ``call.outcome`` / ``result_count`` / ``all_failed`` instead
+    of parsing the text. ``client_tool`` is the tool name the client called,
+    used in the all-failed text only. The event stays ``search_docs``.
     """
     call = ToolCall("search_docs", {"query": query, "project": project, "top_k": top_k, "file_type": file_type})
-    diag = diagnostics if diagnostics is not None else SearchDiagnostics()
+    nested = diagnostics is not None
+    diag = diagnostics if nested else SearchDiagnostics()
+    diag.calls.append(call)
 
     # Validate query
     if not query or not query.strip():
@@ -87,9 +96,18 @@ def _search_docs_sync(
 
     results = []
 
-    # Determine which collections to search
+    # Determine which collections to search. ``failed`` holds the ChromaDB
+    # names of the collections that failed in this call (P0-3(b)).
+    failed: list[str] = []
     if project:
-        collection = _ctx.store.get_collection(project)
+        try:
+            collection = _ctx.store.get_collection(project)
+        except Exception as e:
+            # Not "not found": the store failed (P0-3(b)2).
+            name = f"{_ctx.config.storage.collection_prefix}_{project}"
+            diag.record("get_collection", name, e, project=project)
+            call.all_failed, call.failed_collections = True, [name]
+            return call.error(diag.all_failed_text(client_tool, [name]))
         if collection is None:
             return call.error(f"Error: Project '{project}' not found. Use list_projects() to see available projects.")
         collections = [collection]
@@ -101,10 +119,17 @@ def _search_docs_sync(
                 collections.append(_ctx.store.client.get_collection(name=col_meta.name))
             except Exception as e:
                 diag.record("get_collection", col_meta.name, e, project=_project_of(col_meta.name))
+                failed.append(col_meta.name)
                 continue
 
     if not collections:
+        if failed:
+            # Collections were listed but none could be opened.
+            call.all_failed, call.failed_collections = True, failed
+            return call.error(diag.all_failed_text(client_tool, failed))
         return call.error("No indexed collections found. Run 'python indexer.py' first.")
+
+    succeeded_here = False
 
     for collection in collections:
         # Build where filter
@@ -122,8 +147,10 @@ def _search_docs_sync(
             )
         except Exception as e:
             diag.record("collection_query", name, e, project=project or _project_of(name))
+            failed.append(name)
             continue
         diag.succeeded(name)
+        succeeded_here = True
 
         if query_results["documents"] and query_results["documents"][0]:
             for i, doc in enumerate(query_results["documents"][0]):
@@ -140,6 +167,14 @@ def _search_docs_sync(
                         "breadcrumb": meta.get("breadcrumb", ""),
                     }
                 )
+
+    if failed and not succeeded_here:
+        # Every targeted collection failed: say so instead of "No results".
+        call.all_failed, call.failed_collections = True, failed
+        return call.error(diag.all_failed_text(client_tool, failed))
+    call.failed_collections = failed
+    # Lines for the collections that failed, appended once by the outermost body.
+    skipped = "" if nested else diag.partial_block(failed)
 
     # Sort by bi-encoder relevance and cap the pool before reranking (keeps
     # cross-encoder cost bounded when many collections are searched at once).
@@ -165,7 +200,7 @@ def _search_docs_sync(
     results = results[:top_k]
 
     if not results:
-        return call.ok(0, f"No results found for query: '{query}'")
+        return call.ok(0, f"No results found for query: '{query}'" + skipped)
 
     # Format output
     output_parts = []
@@ -189,7 +224,7 @@ def _search_docs_sync(
             f"Content:\n{r['content']}\n"
         )
 
-    return call.ok(len(results), "\n".join(output_parts))
+    return call.ok(len(results), "\n".join(output_parts) + skipped)
 
 
 async def search_specs(query: str, project: str = "", top_k: int = 5) -> str:
@@ -205,7 +240,9 @@ async def search_specs(query: str, project: str = "", top_k: int = 5) -> str:
     Returns:
         Relevant documentation chunks (specs, requirements, design docs, PDFs)
     """
-    return await anyio.to_thread.run_sync(lambda: _search_docs_sync(query, project, top_k, "documentation"))
+    return await anyio.to_thread.run_sync(
+        lambda: _search_docs_sync(query, project, top_k, "documentation", client_tool="search_specs")
+    )
 
 
 async def search_code(query: str, project: str = "", top_k: int = 5, headers_only: bool = False) -> str:
@@ -230,20 +267,40 @@ def _search_code_sync(query: str, project: str = "", top_k: int = 5, headers_onl
     # One collector for both nested searches (plan item P0-3(a)). There is no
     # ToolCall here: search_code is logged as its nested search_docs calls.
     diag = SearchDiagnostics()
-    # Search both headers and source if not headers_only
-    if not headers_only:
-        results_src = _search_docs_sync(query=query, project=project, top_k=top_k, file_type="source", diagnostics=diag)
-        results_hdr = _search_docs_sync(query=query, project=project, top_k=top_k, file_type="header", diagnostics=diag)
-        # Combine and return (simple concatenation, both already formatted)
-        if "No results" in results_src and "No results" in results_hdr:
-            return f"No code results found for: '{query}'"
-        parts = []
-        if "No results" not in results_hdr:
-            parts.append(results_hdr)
-        if "No results" not in results_src:
-            parts.append(results_src)
-        return "\n".join(parts)
-    return _search_docs_sync(query=query, project=project, top_k=top_k, file_type="header", diagnostics=diag)
+    if headers_only:
+        text = _search_docs_sync(
+            query=query, project=project, top_k=top_k, file_type="header",
+            diagnostics=diag, client_tool="search_code",
+        )
+        hdr = diag.calls[-1]
+        return text if hdr.outcome == "error" else text + diag.partial_block()
+
+    # Search both headers and source. The nested results are read from their
+    # ToolCall, not from the text (plan item P0-3(b)3).
+    results_src = _search_docs_sync(
+        query=query, project=project, top_k=top_k, file_type="source",
+        diagnostics=diag, client_tool="search_code",
+    )
+    src = diag.calls[-1]
+    results_hdr = _search_docs_sync(
+        query=query, project=project, top_k=top_k, file_type="header",
+        diagnostics=diag, client_tool="search_code",
+    )
+    hdr = diag.calls[-1]
+    # Both runs get the same arguments except the file type, so an input error
+    # (empty query, unknown project) is the same for both: answer it once.
+    for run in (src, hdr):
+        if run.outcome == "error" and not run.all_failed:
+            return run.text
+    if src.all_failed and hdr.all_failed:
+        return diag.all_failed_text("search_code")
+    parts = []
+    if hdr.outcome == "ok" and hdr.result_count:
+        parts.append(results_hdr)
+    if src.outcome == "ok" and src.result_count:
+        parts.append(results_src)
+    text = "\n".join(parts) if parts else f"No code results found for: '{query}'"
+    return text + diag.partial_block()
 
 
 async def find_function(function_name: str, project: str = "") -> str:
@@ -271,21 +328,28 @@ def _find_function_sync(function_name: str, project: str = "") -> str:
     results_parts = [f"Searching for function: '{function_name}'\n"]
     diag = SearchDiagnostics()
 
-    # Search in headers (declarations)
+    # Search in headers (declarations) and in source (implementations/calls).
+    # The nested results are read from their ToolCall, not from the text
+    # (plan item P0-3(b)3).
     header_results = _search_docs_sync(
         query=f"{function_name} function declaration",
-        project=project, top_k=3, file_type="header", diagnostics=diag,
+        project=project, top_k=3, file_type="header", diagnostics=diag, client_tool="find_function",
     )
-    if "No results" not in header_results:
-        results_parts.append("=== Declarations (headers) ===")
-        results_parts.append(header_results)
-
-    # Search in source (implementations/calls)
+    header = diag.calls[-1]
     source_results = _search_docs_sync(
         query=f"{function_name} implementation call",
-        project=project, top_k=5, file_type="source", diagnostics=diag,
+        project=project, top_k=5, file_type="source", diagnostics=diag, client_tool="find_function",
     )
-    if "No results" not in source_results:
+    source = diag.calls[-1]
+    # An input error (unknown project, empty index) is the same for both runs:
+    # answer it once, as an error.
+    for run in (header, source):
+        if run.outcome == "error" and not run.all_failed:
+            return call.error(run.text)
+    if header.outcome == "ok" and header.result_count:
+        results_parts.append("=== Declarations (headers) ===")
+        results_parts.append(header_results)
+    if source.outcome == "ok" and source.result_count:
         results_parts.append("\n=== Implementations/Calls (source) ===")
         results_parts.append(source_results)
 
@@ -319,12 +383,18 @@ def _find_function_sync(function_name: str, project: str = "") -> str:
             continue
         diag.succeeded(col_meta.name)
 
+    # Every collection failed in every operation (vector and text): an error.
+    # A collection that answered any operation counts as searched (P0-3(a)6).
+    if diag.has_failures() and not diag.succeeded_collections:
+        call.all_failed = True
+        return call.error(diag.all_failed_text("find_function"))
+
     if exact_matches:
         results_parts.append(f"\n=== Files containing '{function_name}' ===")
         for fp in sorted(set(exact_matches))[:15]:
             results_parts.append(f"  {fp}")
 
-    return call.ok(len(exact_matches), "\n".join(results_parts))
+    return call.ok(len(exact_matches), "\n".join(results_parts) + diag.partial_block())
 
 
 @guard_tool
@@ -352,8 +422,15 @@ def search_hex_pattern(pattern: str, project: str = "", top_k: int = 10) -> str:
     original_pattern = pattern.strip()
 
     # Determine which collections to search
+    failed: list[str] = []
     if project:
-        collection = _ctx.store.get_collection(project)
+        try:
+            collection = _ctx.store.get_collection(project)
+        except Exception as e:
+            # Not "not found": the store failed (P0-3(b)2).
+            name = f"{_ctx.config.storage.collection_prefix}_{project}"
+            diag.record("get_collection", name, e, project=project)
+            return call.error(diag.all_failed_text(call.tool, [name]))
         if collection is None:
             return call.error(f"Error: Project '{project}' not found.")
         collections_to_search = [(project, collection)]
@@ -368,9 +445,13 @@ def search_hex_pattern(pattern: str, project: str = "", top_k: int = 10) -> str:
                 collections_to_search.append((proj_name, col))
             except Exception as e:
                 diag.record("get_collection", col_meta.name, e, project=col_meta.name.replace(f"{prefix}_", "", 1))
+                failed.append(col_meta.name)
                 continue
 
     if not collections_to_search:
+        if failed:
+            # Collections were listed but none could be opened.
+            return call.error(diag.all_failed_text(call.tool, failed))
         return call.error("No indexed collections found.")
 
     results = []
@@ -424,10 +505,14 @@ def search_hex_pattern(pattern: str, project: str = "", top_k: int = 10) -> str:
         if len(results) >= top_k:
             break
 
+    if diag.has_failures() and not diag.succeeded_collections:
+        return call.error(diag.all_failed_text(call.tool))
+    skipped = diag.partial_block()
+
     results = results[:top_k]
 
     if not results:
-        return call.ok(0, f"No matches found for pattern: '{original_pattern}'")
+        return call.ok(0, f"No matches found for pattern: '{original_pattern}'" + skipped)
 
     output_parts = [f"Found {len(results)} matches for: '{original_pattern}'\n"]
     for i, r in enumerate(results, 1):
@@ -439,7 +524,7 @@ def search_hex_pattern(pattern: str, project: str = "", top_k: int = 10) -> str:
             f"Context:\n{r['snippet']}\n"
         )
 
-    return call.ok(len(results), "\n".join(output_parts))
+    return call.ok(len(results), "\n".join(output_parts) + skipped)
 
 
 @guard_tool
@@ -464,8 +549,15 @@ def find_variable(variable_name: str, project: str = "") -> str:
     name = variable_name.strip()
 
     # Determine which collections to search
+    failed: list[str] = []
     if project:
-        collection = _ctx.store.get_collection(project)
+        try:
+            collection = _ctx.store.get_collection(project)
+        except Exception as e:
+            # Not "not found": the store failed (P0-3(b)2).
+            name = f"{_ctx.config.storage.collection_prefix}_{project}"
+            diag.record("get_collection", name, e, project=project)
+            return call.error(diag.all_failed_text(call.tool, [name]))
         if collection is None:
             return call.error(f"Error: Project '{project}' not found.")
         collections_to_search = [(project, collection)]
@@ -480,9 +572,13 @@ def find_variable(variable_name: str, project: str = "") -> str:
                 collections_to_search.append((proj_name, col))
             except Exception as e:
                 diag.record("get_collection", col_meta.name, e, project=col_meta.name.replace(f"{prefix}_", "", 1))
+                failed.append(col_meta.name)
                 continue
 
     if not collections_to_search:
+        if failed:
+            # Collections were listed but none could be opened.
+            return call.error(diag.all_failed_text(call.tool, failed))
         return call.error("No indexed collections found.")
 
     results = []
@@ -525,8 +621,12 @@ def find_variable(variable_name: str, project: str = "") -> str:
         if len(results) >= 15:
             break
 
+    if diag.has_failures() and not diag.succeeded_collections:
+        return call.error(diag.all_failed_text(call.tool))
+    skipped = diag.partial_block()
+
     if not results:
-        return call.ok(0, f"No occurrences found for: '{name}'")
+        return call.ok(0, f"No occurrences found for: '{name}'" + skipped)
 
     output_parts = [f"Found '{name}' in {len(results)} file(s):\n"]
     for i, r in enumerate(results, 1):
@@ -536,4 +636,4 @@ def find_variable(variable_name: str, project: str = "") -> str:
             f"Context:\n{r['snippet']}\n"
         )
 
-    return call.ok(len(results), "\n".join(output_parts))
+    return call.ok(len(results), "\n".join(output_parts) + skipped)

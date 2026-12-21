@@ -35,6 +35,10 @@ STAGES = ("get_collection", "collection_query", "get", "rerank", "stamp")
 # same type, so the message decides, not the type.
 _DIMENSION_RE = re.compile(r"expecting embedding with dimension of (\d+), got (\d+)")
 
+# First line of the block appended to a successful answer that skipped some
+# collections (plan item P0-3(b)4).
+PARTIAL_HEADER = "Collections skipped because the search failed:"
+
 
 def classify(exc: BaseException, project: str | None = None) -> tuple[str, str]:
     """``(reason, wording)`` for a swallowed exception. Wording only: every
@@ -72,6 +76,9 @@ class SearchDiagnostics:
     def __init__(self) -> None:
         self._records: dict[tuple[str, str], dict[str, Any]] = {}
         self._succeeded: set[str] = set()
+        # The ToolCall of every _search_docs_sync run that used this collector,
+        # in order: nested callers read their structured result (P0-3(b)3).
+        self.calls: list[Any] = []
 
     def record(self, stage: str, collection: Any, exc: BaseException, project: str | None = None) -> None:
         """Record a swallowed failure. The first record of ``(stage, collection)``
@@ -86,7 +93,13 @@ class SearchDiagnostics:
             reason, wording = classify(exc, project)
             current = helpers._current_call.get()
             tool = current.tool if current is not None else "?"
-            self._records[key] = {"stage": stage, "collection": name, "reason": reason}
+            # The line a client sees (P0-3(b)): the classifier wording for a
+            # dimension mismatch or a removed collection, else "<Type>: <message>".
+            line_text = wording if reason != "other" else f"{type(exc).__name__}: {observability._safe_str(exc)}"
+            self._records[key] = {
+                "stage": stage, "collection": name, "reason": reason,
+                "line": observability._truncate(line_text, observability.MAX_ERROR_CHARS),
+            }
             observability.log_search_degraded_event(
                 tool=tool,
                 stage=stage,
@@ -106,6 +119,38 @@ class SearchDiagnostics:
     @property
     def records(self) -> list[dict[str, Any]]:
         return list(self._records.values())
+
+    # -- What the client sees (plan item P0-3(b)) ---------------------------
+
+    def lines(self, collections: list[str] | None = None) -> list[str]:
+        """One ``<collection>: <text>`` line per collection that has a record,
+        from its first record, in record order. Rerank records have no
+        collection and never produce a line. ``collections`` limits the lines
+        to those names."""
+        wanted = None if collections is None else set(collections)
+        out: list[str] = []
+        seen: set[str] = set()
+        for rec in self._records.values():
+            name = rec["collection"]
+            if not name or name in seen or (wanted is not None and name not in wanted):
+                continue
+            seen.add(name)
+            out.append(f"{name}: {rec['line']}")
+        return out
+
+    def has_failures(self) -> bool:
+        return bool(self.lines())
+
+    def all_failed_text(self, tool: str, collections: list[str] | None = None) -> str:
+        """The error answer when every targeted collection failed."""
+        return f"Error: {tool} failed for all collections.\n" + "\n".join(self.lines(collections))
+
+    def partial_block(self, collections: list[str] | None = None) -> str:
+        """Appended to a successful answer when some collections failed, else ""."""
+        lines = self.lines(collections)
+        if not lines:
+            return ""
+        return "\n\n" + PARTIAL_HEADER + "\n" + "\n".join(lines)
 
     @property
     def succeeded_collections(self) -> set[str]:

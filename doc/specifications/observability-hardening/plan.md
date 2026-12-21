@@ -1,7 +1,7 @@
 # Plan: observability hardening
 
-Status: **P0-1, P0-2, P1-1 and P1-2 implemented, as well as part (a) of P0-3 and part (1) of
-P0-4. All other items are proposed, not implemented.**
+Status: **P0-1, P0-2, P0-3, P1-1 and P1-2 implemented, and part (1) of P0-4. All other items are
+proposed, not implemented.**
 Assessment of the observability layer on 2026-11-06, reviewed again on 2026-11-06 and on
 2026-12-18 against the code after step 1 (see [Review log](#review-log)). Items are ordered by
 priority. IDs (`P0-1`, `P1-2`, ...) are what commits and PRs should reference. From this
@@ -44,7 +44,7 @@ Enhancements (P2, P3) are mostly about attributing latency and covering indexing
 
 | Priority | Meaning | Items | Implemented |
 |---|---|---|---|
-| **P0** | Observability breaks behaviour, or hides real failures. | 4 | 2 |
+| **P0** | Observability breaks behaviour, or hides real failures. | 4 | 3 |
 | **P1** | Wrong or misleading data in events and counters. | 4 | 2 |
 | **P2** | Missing signals that make diagnosis slow. | 8 | 0 |
 | **P3** | Hardening and deployment-specific extras. | 7 | 0 |
@@ -141,7 +141,7 @@ change]**. They need an explicit yes before implementation.
   the first statement and every `return` through `call.ok/error`) stays green.
 - **Effort:** M.
 
-### P0-3. Failures are reported as empty, successful or client-error results [reproduced in part]
+### P0-3. Failures are reported as empty, successful or client-error results [reproduced in part] [implemented]
 
 - **Status:** part (a) implemented on 2026-12-21: `SearchDiagnostics` (`tools/search_diagnostics.py`)
   is wired into every swallow site listed in (a)5, and `find_function` opens and reads in separate
@@ -151,7 +151,16 @@ change]**. They need an explicit yes before implementation.
   one. The `tool_call` event carries `degraded: true`, so replay can count `degraded_calls`.
   `search_degraded` events are counted in a new `search_degraded` section (`total`, `by_stage`,
   `by_reason`), and `tool_calls` gains `degraded`. The event adds `reason` and keeps the classifier
-  wording in `message`. `collection` is empty for `rerank`. Part (b) is open.
+  wording in `message`. `collection` is empty for `rerank`. Part (b) implemented on 2026-12-21.
+  Differences from (b): nested callers read the result from the nested `ToolCall` (`outcome`,
+  `result_count`, `all_failed`, `failed_collections`, kept in `SearchDiagnostics.calls`) instead of
+  a `(count, text, diagnostics)` return value, so every return still goes through `call.ok` /
+  `call.error`. A successful answer with failed collections ends with a
+  `Collections skipped because the search failed:` line and one line per collection. In
+  `compare_projects` a side whose collection failed shows `Error: the search failed.` and its line.
+  In `find_function` an input error of the nested search (unknown project, empty index) is
+  returned once, as an error. `search_logs` lines name the ChromaDB collection, not the project.
+  Tests: `tests/observability/test_search_errors_visible.py`.
 
 Split in two on purpose: (a) adds visibility and changes nothing a client sees. (b) changes
 returned text and needs a decision. This item is the single owner of error reporting in search.
@@ -577,7 +586,7 @@ that quote them (for example `test_embed_failure_log.py:223` asserts
 | 2 | P0-4 (1) | **Done.** |
 | 3 | P0-2 | **Done.** |
 | 4 | P0-3 (a) | **Done.** The `stamp` stage is wired once the `docker-deploy-hardening` stamp code exists. |
-| 5 | P0-3 (b) | Separate PR. Needs the contract decision, step 3, and the updates to the pinned tests and the casepack listed in P0-3. `docker-deploy-hardening` Requirement 5 is checked against it. |
+| 5 | P0-3 (b) | **Done.** `docker-deploy-hardening` Requirement 5 is checked against it. |
 | 6 | P0-4 (2) | The stderr writer thread and `dropped_events`. |
 | 7 | P3-4, then P1-3 and P1-4 | P1-3 changes a documented contract and one test. P1-4 adds envelope fields. |
 | 8 | P2 | Independent of each other except P2-4, which needs step 3. P2-2 first. |

@@ -145,20 +145,26 @@ def test_nested_raise_emits_one_event_per_implementation(ctx, log_file):
     ]
 
 
-def test_nested_handled_errors_then_outer_raise(ctx, log_file):
-    # Both nested searches return a handled error text (no collections), then
-    # find_function's own list_collections call raises.
-    ctx.store.list_collections.side_effect = [[], [], RuntimeError("late")]
+def test_nested_successes_then_outer_raise(ctx, log_file):
+    # Both nested searches answer (no hits), then find_function's own
+    # list_collections call raises.
+    empty = MagicMock()
+    empty.name = "rag_a"
+    empty.query.return_value = {"documents": [[]], "metadatas": [[]], "distances": [[]]}
+    ctx.store.client.get_collection.return_value = empty
+    meta = MagicMock()
+    meta.name = "rag_a"
+    ctx.store.list_collections.side_effect = [[meta], [meta], RuntimeError("late")]
     with pytest.raises(RuntimeError, match="late"):
         search._find_function_sync("Foo")
     events = _events(log_file)
     assert [(e["tool"], e["outcome"], e.get("error_type")) for e in events] == [
-        ("search_docs", "error", None),
-        ("search_docs", "error", None),
+        ("search_docs", "ok", None),
+        ("search_docs", "ok", None),
         ("find_function", "error", "RuntimeError"),
     ]
     snap = observability.get_metrics_snapshot()["tool_calls"]
-    assert snap["errors"] == 3 and snap["unhandled"] == 1
+    assert snap["errors"] == 1 and snap["unhandled"] == 1
 
 
 # ---------------------------------------------------------------------------

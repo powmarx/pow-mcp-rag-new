@@ -61,7 +61,10 @@ class ToolCall:
     (``index_log_file`` prints its own total time from it).
     """
 
-    __slots__ = ("tool", "params", "start_time", "start_perf", "emitted", "degraded", "parent", "_token")
+    __slots__ = (
+        "tool", "params", "start_time", "start_perf", "emitted", "degraded", "parent",
+        "outcome", "result_count", "text", "all_failed", "failed_collections", "_token",
+    )
 
     def __init__(self, tool: str, params: dict[str, Any]):
         self.tool = tool
@@ -74,6 +77,15 @@ class ToolCall:
         self.degraded = False
         # The call this one runs inside (find_function -> search_docs), if any.
         self.parent: "ToolCall | None" = _current_call.get()
+        # The structured result a nested caller reads instead of parsing the
+        # text (plan item P0-3(b)3): set by ok() / error().
+        self.outcome: str | None = None
+        self.result_count = 0
+        self.text = ""
+        # Set by a search body when every collection it targeted failed, with
+        # the ChromaDB names of the collections that failed.
+        self.all_failed = False
+        self.failed_collections: list[str] = []
         self._token: contextvars.Token | None = _current_call.set(self)
 
     def elapsed_ms(self) -> float:
@@ -97,6 +109,7 @@ class ToolCall:
             self.tool, self.params, self.start_time, result_count,
             duration_ms=self.elapsed_ms(), degraded=self.degraded,
         )
+        self.outcome, self.result_count, self.text = "ok", result_count, text
         self._finish()
         return text
 
@@ -111,6 +124,7 @@ class ToolCall:
         while outer is not None:
             outer.degraded = True
             outer = outer.parent
+        self.outcome, self.result_count, self.text = "error", 0, text
         self._finish()
         return text
 

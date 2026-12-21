@@ -7,7 +7,9 @@ others. Each swallowed failure is now recorded by the invocation's
   * one ``search_degraded`` event (level WARNING) per ``(stage, collection)``
   * the ``tool_call`` of the answer carries ``degraded: true``, counted in
     ``degraded_calls``
-  * the text returned to the client does not change
+
+What the client sees (all-failed errors, skipped-collection lines) is part (b),
+tested in ``test_search_errors_visible.py``.
 """
 
 import ast
@@ -121,7 +123,7 @@ def _degraded(events: list[dict]) -> list[tuple]:
 # ---------------------------------------------------------------------------
 
 
-def test_one_failing_collection_query_is_recorded_and_the_text_is_unchanged(use_ctx, log_file):
+def test_one_failing_collection_query_is_recorded_and_listed_after_the_answer(use_ctx, log_file):
     good = FakeCollection("rag_a", ["alpha one", "alpha two"])
     use_ctx(_ctx([good, FakeCollection("rag_b", [])]))
     baseline = search._search_docs_sync("alpha")
@@ -131,7 +133,8 @@ def test_one_failing_collection_query_is_recorded_and_the_text_is_unchanged(use_
     use_ctx(_ctx([good, FakeCollection("rag_b", query_exc=RuntimeError("boom"))]))
     out = search._search_docs_sync("alpha")
 
-    assert out == baseline
+    # P0-3(b): the answer is the same, plus one line per skipped collection.
+    assert out == baseline + "\n\nCollections skipped because the search failed:\nrag_b: RuntimeError: boom"
     (ev,) = _events(log_file, "search_degraded")
     assert _degraded([ev]) == [("search_docs", "collection_query", "rag_b", "other")]
     assert ev["level"] == "WARNING"
@@ -233,22 +236,25 @@ def test_search_code_nested_calls_share_one_collector(use_ctx, log_file):
 
 def test_find_function_records_vector_and_text_stages_separately(use_ctx, log_file):
     use_ctx(_ctx([FakeCollection("rag_a", ["Foo here"], query_exc=RuntimeError("q"), get_exc=RuntimeError("g"))]))
-    search._find_function_sync("Foo")
+    out = search._find_function_sync("Foo")
     assert _degraded(_events(log_file, "search_degraded")) == [
         ("search_docs", "collection_query", "rag_a", "other"),
         ("find_function", "get", "rag_a", "other"),
     ]
+    # P0-3(b): every operation on every collection failed. One line per
+    # collection, from its first record.
+    assert out == "Error: find_function failed for all collections.\nrag_a: RuntimeError: q"
     find = [c for c in _events(log_file, "tool_call") if c["tool"] == "find_function"][0]
-    assert find["degraded"] is True
+    assert find["outcome"] == "error"
 
 
-def test_find_function_with_an_unknown_project_is_degraded_and_its_text_is_unchanged(use_ctx, log_file):
+def test_find_function_with_an_unknown_project_answers_one_error(use_ctx, log_file):
     use_ctx(_ctx([FakeCollection("rag_a", ["Foo"])]))
     out = search._find_function_sync("Foo", "nope")
-    assert out.count("Error: Project 'nope' not found") == 2  # today's text, fixed in P0-3(b)
+    # P0-3(b): the nested error is no longer embedded twice in an "ok" answer.
+    assert out == "Error: Project 'nope' not found. Use list_projects() to see available projects."
     find = [c for c in _events(log_file, "tool_call") if c["tool"] == "find_function"][0]
-    assert find["outcome"] == "ok" and find["degraded"] is True
-    assert observability.get_metrics_snapshot()["tool_calls"]["by_tool"]["find_function"]["degraded_calls"] == 1
+    assert find["outcome"] == "error"
 
 
 def test_compare_projects_shares_the_collector_and_is_degraded(use_ctx, log_file):

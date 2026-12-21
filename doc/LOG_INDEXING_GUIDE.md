@@ -228,7 +228,7 @@ The `search_logs` MCP tool searches indexed log events with structured filtering
 - **Invalid severity**: Returns an error message listing accepted values.
 - **No criteria**: Returns an error message requesting at least one search criterion.
 - **No results**: Returns an empty list with count zero.
-- **Query failure**: If the search fails in every collection, an error with the cause is returned instead of an empty result.
+- **Query failure**: If the search fails in every collection, an error with the cause is returned instead of an empty result: `Error: search_logs failed for all collections.` followed by one line per collection. If only some collections fail, the results of the others are returned, followed by the list of the collections that failed.
 
 ### Examples
 
