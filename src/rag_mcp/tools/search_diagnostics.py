@@ -24,10 +24,19 @@ from typing import Any
 from chromadb.errors import InvalidArgumentError, NotFoundError
 
 from rag_mcp import observability
+from rag_mcp.collection_stamp import (
+    Reason,
+    StampMismatchError,
+    StoredDimUnreadableError,
+    Verdict,
+    dimension_readable,
+    dimension_rejection,
+    format_reset_command,
+)
 from rag_mcp.tools import helpers
 
-# Where a search failed. "stamp" is reserved for collections rejected by the
-# collection stamp of the docker-deploy-hardening spec: nothing records it yet.
+# Where a search failed. "stamp": the collection stamp names another model, so
+# the collection was not queried (spec docker-deploy-hardening R3.5, R4.10).
 STAGES = ("get_collection", "collection_query", "get", "rerank", "stamp")
 
 # chromadb 1.5.9 raises InvalidArgumentError with this message when the query
@@ -44,6 +53,11 @@ def classify(exc: BaseException, project: str | None = None) -> tuple[str, str]:
     """``(reason, wording)`` for a swallowed exception. Wording only: every
     failure is recorded whatever its reason."""
     message = observability._safe_str(exc)
+    if isinstance(exc, StoredDimUnreadableError):
+        return "stored_dim_unreadable", exc.message
+    if isinstance(exc, StampMismatchError):
+        reason = "model_id_mismatch" if Reason.MODEL_ID_MISMATCH in exc.reasons else "dimension_mismatch"
+        return reason, exc.message
     if isinstance(exc, InvalidArgumentError):
         match = _DIMENSION_RE.search(message)
         if match:
@@ -53,7 +67,7 @@ def classify(exc: BaseException, project: str | None = None) -> tuple[str, str]:
                 "dimension_mismatch",
                 f"the collection stores {stored}-dimension vectors but the configured embedding "
                 f"model produces {configured}-dimension vectors. Re-index it with "
-                f"`rag-mcp index --reset --project {target}`",
+                f"`{format_reset_command(target)}`",
             )
     if isinstance(exc, NotFoundError):
         return "collection_removed", "collection removed during the query"
@@ -161,3 +175,59 @@ def collection_name(collection: Any) -> str:
     """The ChromaDB name of a collection handle, or "" when it has none."""
     name = getattr(collection, "name", "")
     return name if isinstance(name, str) else observability._safe_str(name)
+
+
+# ---------------------------------------------------------------------------
+# Read-path collection stamp (spec docker-deploy-hardening Requirements 3, 4)
+# ---------------------------------------------------------------------------
+
+
+def stamp_rejected(diag: SearchDiagnostics, store: Any, collection: Any, project: str) -> bool:
+    """True when the collection stamp names another embedding model or
+    dimension (rows R2-R4): the caller sends no query embedding to it (R3.5).
+    The rejection is recorded with stage ``stamp`` and the mismatch report of
+    R3.1 as its line. Unstamped collections are queried (R3.6). Call it only
+    before an embedding query, never before a text match (R3.8)."""
+    name = collection_name(collection)
+    try:
+        decision = store.stamp_verdict(collection)
+        if decision.verdict is not Verdict.REJECT:
+            return False
+        stamp = store.read_stamp_of(collection)
+        exc = StampMismatchError(
+            name,
+            project,
+            store.embedding_identity(),
+            decision.reasons,
+            stamped_model=stamp.embedding_model if stamp else None,
+            stamped_dim=stamp.embedding_dim if stamp else None,
+            on_read=True,
+        )
+    except Exception as e:
+        # The verdict could not be determined: do not query it either.
+        diag.record("stamp", name, e, project=project)
+        return True
+    diag.record("stamp", name, exc, project=project)
+    return True
+
+
+def record_query_failure(
+    diag: SearchDiagnostics, store: Any, stage: str, collection: Any, exc: BaseException, project: str
+) -> None:
+    """Record a failed embedding query. A dimension rejection on an unstamped
+    collection whose stored dimension N is outside 1 to 8192 is row R1a: its
+    line is the unreadable-dimension diagnostic, with no reset command
+    (R4.10). Every other failure is recorded as it is."""
+    name = collection_name(collection)
+    stored = dimension_rejection(exc)
+    if stored is not None and not dimension_readable(stored):
+        try:
+            if store.read_stamp_of(collection) is None:
+                decision = store.stamp_verdict(collection, stored_dim=stored)
+                if decision.verdict is Verdict.REJECT:
+                    diag.record("stamp", name, StoredDimUnreadableError(name, stored, on_read=True), project=project)
+                    return
+        except Exception:
+            pass
+    diag.record(stage, name, exc, project=project)
+

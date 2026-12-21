@@ -99,3 +99,112 @@ def test_mismatch_guard_totality(inputs):
     if not reset and stamped is None and stored is not None and not _readable(stored):
         assert decision.reasons == frozenset({Reason.STORED_DIM_UNREADABLE})
         assert decide_read(None, cfg, stored).verdict is Verdict.REJECT
+
+
+# ---------------------------------------------------------------------------
+# Task 6.7
+# Feature: docker-deploy-hardening, Property 6: Invocation and report bounds
+# ---------------------------------------------------------------------------
+
+import contextlib
+import io
+import itertools
+from unittest import mock
+
+import chromadb
+
+from rag_mcp import chroma_store as chroma_store_mod
+from rag_mcp.chroma_store import ChromaStore
+from rag_mcp.collection_stamp import StampGuardError, stamp_metadata
+from rag_mcp.config_loader import StorageConfig
+
+_BOUNDS_CLIENT = chromadb.EphemeralClient()
+_BOUNDS_NAMES = itertools.count()
+_BOUNDS_IDENTITY = CollectionStamp("configured/model", 4, "")
+_BOUNDS_STATES = ["unstamped_empty", "unstamped_match", "stamped_match", "stamped_qi", "stamped_other"]
+
+
+def _bounds_collection(project: str, state: str) -> None:
+    metadata = {"description": project, "hnsw:space": "cosine"}
+    if state == "stamped_match":
+        metadata.update(stamp_metadata(_BOUNDS_IDENTITY))
+    elif state == "stamped_qi":
+        metadata.update(stamp_metadata(CollectionStamp("configured/model", 4, "query: ")))
+    elif state == "stamped_other":
+        metadata.update(stamp_metadata(CollectionStamp("other/model", 4, "")))
+    col = _BOUNDS_CLIENT.create_collection(f"rag_{project}", metadata=metadata)
+    if state != "unstamped_empty":
+        col.add(ids=["chunk"], embeddings=[[0.5] * 4], documents=["chunk"])
+
+
+@settings(max_examples=100, deadline=None)
+@given(
+    states=st.lists(st.sampled_from(_BOUNDS_STATES), min_size=1, max_size=3),
+    reset_first=st.booleans(),
+    ops=st.lists(st.tuples(st.sampled_from(["write", "read"]), st.integers(0, 2)), min_size=1, max_size=12),
+)
+def test_invocation_bounds(states, reset_first, ops):
+    """Validates Requirements 2.4, 2.7, 3.7 and 4.2. However often the
+    writers and searches of one run open a collection, it is compared once on
+    each path, warned about at most once, and a collection reset in the run
+    is never compared."""
+    run = next(_BOUNDS_NAMES)
+    projects = [f"b{run}_{i}" for i in range(len(states))]
+    for project, state in zip(projects, states):
+        _bounds_collection(project, state)
+    store = ChromaStore(StorageConfig(path="unused", collection_prefix="rag"), identity_provider=lambda: _BOUNDS_IDENTITY)
+    store.client = _BOUNDS_CLIENT
+
+    current = {"name": None}
+    write_calls: dict[str, int] = {}
+    read_calls: dict[str, int] = {}
+    real_write, real_read = chroma_store_mod.decide_write, chroma_store_mod.decide_read
+
+    def count_write(*args, **kwargs):
+        write_calls[current["name"]] = write_calls.get(current["name"], 0) + 1
+        return real_write(*args, **kwargs)
+
+    def count_read(*args, **kwargs):
+        read_calls[current["name"]] = read_calls.get(current["name"], 0) + 1
+        return real_read(*args, **kwargs)
+
+    err = io.StringIO()
+    try:
+        with mock.patch.object(chroma_store_mod, "decide_write", count_write), \
+             mock.patch.object(chroma_store_mod, "decide_read", count_read), \
+             contextlib.redirect_stderr(err):
+            reset_name = None
+            if reset_first:
+                reset_name = f"rag_{projects[0]}"
+                store.reset_collection(projects[0])
+                store.get_or_create_collection(projects[0], "after reset")
+            for op, index in ops:
+                project = projects[index % len(projects)]
+                name = f"rag_{project}"
+                current["name"] = name
+                col = _BOUNDS_CLIENT.get_collection(name)  # a fresh handle, as every writer opens one
+                if op == "write":
+                    try:
+                        decision = store.ensure_writable(col)
+                    except StampGuardError:
+                        continue
+                    if name == reset_name:
+                        assert decision.reasons == {Reason.RESET_RUN}
+                    else:
+                        assert Reason.RESET_RUN not in decision.reasons
+                else:
+                    store.stamp_verdict(col)
+        assert all(n == 1 for n in write_calls.values()), write_calls
+        assert all(n == 1 for n in read_calls.values()), read_calls
+        warnings = [line for line in err.getvalue().splitlines() if line.startswith("[stamp] warning: ")]
+        for project in projects:
+            mine = [w for w in warnings if f"'rag_{project}'" in w]
+            assert len([w for w in mine if "has no embedding stamp" in w]) <= 1
+            assert len([w for w in mine if "query instruction" in w]) <= 1
+        if reset_first:
+            assert not [w for w in warnings if f"'rag_{projects[0]}'" in w], "a reset collection is never compared"
+    finally:
+        for project in projects:
+            with contextlib.suppress(Exception):
+                _BOUNDS_CLIENT.delete_collection(f"rag_{project}")
+

@@ -6,7 +6,12 @@ import math
 
 from rag_mcp.tools import ToolContext
 from rag_mcp.tools.helpers import ToolCall, extract_snippet, guard_tool
-from rag_mcp.tools.search_diagnostics import SearchDiagnostics, collection_name
+from rag_mcp.tools.search_diagnostics import (
+    SearchDiagnostics,
+    collection_name,
+    record_query_failure,
+    stamp_rejected,
+)
 
 _ctx: ToolContext | None = None
 
@@ -138,6 +143,12 @@ def _search_docs_sync(
             where_filter = {"file_type": file_type}
 
         name = collection_name(collection)
+        col_project = project or _project_of(name)
+        # A collection indexed with another model gets no query embedding
+        # (spec docker-deploy-hardening R3.5).
+        if stamp_rejected(diag, _ctx.store, collection, col_project):
+            failed.append(name)
+            continue
         try:
             query_results = collection.query(
                 query_embeddings=[query_embedding],
@@ -146,7 +157,7 @@ def _search_docs_sync(
                 include=["documents", "metadatas", "distances"],
             )
         except Exception as e:
-            diag.record("collection_query", name, e, project=project or _project_of(name))
+            record_query_failure(diag, _ctx.store, "collection_query", collection, e, col_project)
             failed.append(name)
             continue
         diag.succeeded(name)

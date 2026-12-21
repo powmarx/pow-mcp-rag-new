@@ -413,6 +413,16 @@ going when one collection fails and answer with the others.
   rag_docs: RuntimeError: database is locked
   rag_legacy: RuntimeError: database is locked
   ```
+- **A collection indexed with another model:** a collection whose stamp names another embedding
+  model or vector dimension is not searched. Its line names both models, both dimensions and the
+  command that rebuilds it:
+
+  ```
+  rag_docs: Collection 'rag_docs' was indexed with embedding model 'BAAI/bge-small-en-v1.5' (dimension 384), but the configured model is 'BAAI/bge-m3' (dimension 1024). It was left out of this search. To rebuild it with the configured model, run: rag-mcp index --reset --project docs
+  ```
+
+  Text and metadata matches (`find_function` by exact name, `search_hex_pattern`,
+  `find_variable`, `search_logs` without a query) still run on it.
 - **`compare_projects`:** a project whose collection failed shows `Error: the search failed.` and
   its line under its own header. Both projects failing is the error above.
 - **A store failure is not "not found":** a locked, corrupt or unreachable ChromaDB is reported as

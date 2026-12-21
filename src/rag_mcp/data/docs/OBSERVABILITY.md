@@ -181,11 +181,11 @@ implementation around it, carries `degraded: true`.
 | Field | Type | Meaning |
 |---|---|---|
 | `tool` | string | Implementation where the failure happened, e.g. `search_docs` |
-| `stage` | string | `get_collection` (opening a collection), `collection_query` (vector query), `get` (text match in `find_function`, `search_hex_pattern`, `find_variable` and filter-only `search_logs`) or `rerank`. `stamp` is reserved and not emitted yet. |
+| `stage` | string | `get_collection` (opening a collection), `collection_query` (vector query), `get` (text match in `find_function`, `search_hex_pattern`, `find_variable` and filter-only `search_logs`) or `rerank`, and `stamp` (the collection stamp names another model, so the collection was not queried). |
 | `collection` | string | ChromaDB collection name, e.g. `rag_logs`. Empty for `rerank`. |
-| `error_type` | string | Exception class name |
+| `error_type` | string | Exception class name. At stage `stamp`: `StampMismatchError` or `StoredDimUnreadableError`. |
 | `error` | string | `<Type>: <message>`, truncated to 500 characters |
-| `reason` | string | `dimension_mismatch` (the collection was indexed with a model of another vector size), `collection_removed` (deleted while the query ran) or `other` |
+| `reason` | string | `dimension_mismatch` (the collection was indexed with a model of another vector size), `collection_removed` (deleted while the query ran) or `other`. At stage `stamp`: `model_id_mismatch` (the stamp names another model id), `dimension_mismatch` (same model id, another dimension) or `stored_dim_unreadable` (an unstamped collection whose stored vectors have a dimension outside 1 to 8192). |
 
 `message` carries a readable explanation. For `dimension_mismatch` it names both vector sizes and
 the command that rebuilds the collection:

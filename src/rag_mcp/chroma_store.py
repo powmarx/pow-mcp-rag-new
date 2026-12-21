@@ -67,6 +67,7 @@ class ChromaStore:
         self._identity: CollectionStamp | None = None
         self._reset_this_run: set[str] = set()          # collection names
         self._write_decisions: dict[str, Decision] = {}  # key: collection id
+        self._write_rejections: dict[str, Exception] = {}  # key: collection id
         self._read_decisions: dict[str, Decision] = {}   # key: collection id
         self._names_by_id: dict[str, str] = {}
         self._warned: set[tuple[str, str]] = set()       # (kind, collection id)
@@ -220,12 +221,17 @@ class ChromaStore:
 
         Raises ``StoredDimUnreadableError`` for row W2a, ``StampMismatchError``
         for every other rejection and ``StampWriteError`` when a legacy stamp
-        cannot be written. ``STAMP_THEN_ACCEPT`` writes the stamp first.
+        cannot be written. ``STAMP_THEN_ACCEPT`` writes the stamp first. A
+        rejection is memoized too: a later writer of the same run gets the
+        same error without a new comparison.
         """
         key = str(collection.id)
         memo = self._write_decisions.get(key)
         if memo is not None:
             return memo
+        rejection = self._write_rejections.get(key)
+        if rejection is not None:
+            raise rejection
         identity = self.embedding_identity()
         name = collection.name
         stamp = self.read_stamp_of(collection)
@@ -235,16 +241,20 @@ class ChromaStore:
 
         if decision.verdict is Verdict.REJECT:
             if Reason.STORED_DIM_UNREADABLE in decision.reasons:
-                raise StoredDimUnreadableError(name, stored)
-            raise StampMismatchError(
-                name,
-                self._project_of(name),
-                identity,
-                decision.reasons,
-                stamped_model=stamp.embedding_model if stamp else None,
-                stamped_dim=stamp.embedding_dim if stamp else None,
-                stored_dim=stored if stamp is None else None,
-            )
+                rejection = StoredDimUnreadableError(name, stored)
+            else:
+                rejection = StampMismatchError(
+                    name,
+                    self._project_of(name),
+                    identity,
+                    decision.reasons,
+                    stamped_model=stamp.embedding_model if stamp else None,
+                    stamped_dim=stamp.embedding_dim if stamp else None,
+                    stored_dim=stored if stamp is None else None,
+                )
+            self._write_rejections[key] = rejection
+            self._names_by_id[key] = name
+            raise rejection
         if decision.verdict is Verdict.STAMP_THEN_ACCEPT:
             if decision.reasons == {Reason.UNSTAMPED_DIM_MATCH}:
                 self._warn_once("unstamped", collection, format_unstamped_warning(
@@ -318,6 +328,7 @@ class ChromaStore:
         afresh (management.py remove_project, clear_project_index)."""
         for key in [k for k, n in self._names_by_id.items() if n == collection_name]:
             self._write_decisions.pop(key, None)
+            self._write_rejections.pop(key, None)
             self._read_decisions.pop(key, None)
             self._names_by_id.pop(key, None)
 

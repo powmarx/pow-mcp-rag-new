@@ -41,8 +41,7 @@ Changes since 1.2.1 (2026-08-13).
 - Each collection records the embedding model that produced its vectors (model id, vector
   dimension and query instruction) in its metadata, under `rag:` keys. New collections get this
   stamp when they are created. A collection indexed by an older version gets it on its next
-  index run, when its stored vectors have the dimension of the configured model. The search
-  tools do not check the stamp yet.
+  index run, when its stored vectors have the dimension of the configured model.
 
 ### Changed
 
@@ -86,6 +85,10 @@ Changes since 1.2.1 (2026-08-13).
   exits with status 1. The MCP indexing tools (`add_project`, `add_file`, `add_folder`,
   `add_pattern`, `index_log_file`) return the error, and the server's background reindex
   continues with the next project.
+- The embedding searches (`search_docs`, `search_specs`, `search_code`, `find_function`,
+  `search_logs` with a query, `compare_projects`) leave out a collection whose stamp names another
+  embedding model or vector dimension, and add one line for it with both models, both dimensions
+  and the reset command. Text and metadata matches still run on it.
 - A collection without a stamp prints one warning on stderr, and a collection stamped with
   another query instruction prints one warning that names both values. Neither one stops
   indexing.

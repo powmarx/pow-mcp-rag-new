@@ -663,7 +663,9 @@ def log_search_degraded_event(
     """Emit one ``search_degraded`` event (level ``WARNING``): a search tool
     swallowed a failure and answered with the other collections (plan item
     P0-3(a)). ``reason`` is ``dimension_mismatch``, ``collection_removed`` or
-    ``other``. ``wording`` is the human-readable explanation, kept in
+    ``other``, and at stage ``stamp`` ``model_id_mismatch``,
+    ``dimension_mismatch`` or ``stored_dim_unreadable``. ``wording`` is the
+    human-readable explanation, kept in
     ``message``. ``collection`` is empty for the ``rerank`` stage."""
     error_text = _truncate(_safe_str(error), MAX_ERROR_CHARS)
     where = f" on {collection}" if collection else ""

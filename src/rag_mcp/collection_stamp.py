@@ -223,6 +223,7 @@ def decide_read(
 # ---------------------------------------------------------------------------
 
 NOTHING_WRITTEN = "Nothing was written to it."
+LEFT_OUT = "It was left out of this search."
 
 
 def _describe_failure(exc: BaseException) -> str:
@@ -246,13 +247,15 @@ def describe_mismatch(
     stamped_model: str | None = None,
     stamped_dim: int | None = None,
     stored_dim: int | None = None,
+    full: bool = False,
 ) -> str:
     """One sentence naming the collection and the differing values.
 
     ``stored_dim`` set: an unstamped collection whose stored vectors differ
-    (row W4). Otherwise the stamped values of rows W5-W7 / R2-R4. Callers add
-    what happened (nothing written, left out of a search) and the reset
-    command.
+    (row W4). Otherwise the stamped values of rows W5-W7 / R2-R4. ``full``
+    names both model ids and both dimensions whatever differs, as the search
+    mismatch report requires (R3.1). Callers add what happened (nothing
+    written, left out of a search) and the reset command.
     """
     cfg = f"the configured model {configured.embedding_model!r} produces dimension {configured.embedding_dim}"
     if stored_dim is not None:
@@ -262,7 +265,7 @@ def describe_mismatch(
         )
     model_differs = stamped_model is not None and stamped_model != configured.embedding_model
     dim_differs = stamped_dim is not None and stamped_dim != configured.embedding_dim
-    if model_differs and dim_differs:
+    if (model_differs and dim_differs) or full:
         return (
             f"Collection '{collection}' was indexed with embedding model {stamped_model!r} "
             f"(dimension {stamped_dim}), but the configured model is "
@@ -357,6 +360,7 @@ class StampMismatchError(StampGuardError):
         stamped_dim: int | None = None,
         stored_dim: int | None = None,
         chroma_rejection: bool = False,
+        on_read: bool = False,
     ) -> None:
         self.project_name = project_name
         self.configured = configured
@@ -375,8 +379,10 @@ class StampMismatchError(StampGuardError):
                 stamped_model=stamped_model,
                 stamped_dim=stamped_dim,
                 stored_dim=stored_dim,
+                full=on_read,
             )
-            message = f"{first} {NOTHING_WRITTEN} {format_rebuild_hint(project_name)}"
+            consequence = LEFT_OUT if on_read else NOTHING_WRITTEN
+            message = f"{first} {consequence} {format_rebuild_hint(project_name)}"
         super().__init__(collection, message)
 
     @classmethod
@@ -394,11 +400,12 @@ class StampMismatchError(StampGuardError):
 
 
 class StoredDimUnreadableError(StampGuardError):
-    """Row W2a (R4.10). Carries no reset command."""
+    """Rows W2a and R1a (R4.10). Carries no reset command."""
 
-    def __init__(self, collection: str, stored_dim: int) -> None:
+    def __init__(self, collection: str, stored_dim: int, on_read: bool = False) -> None:
         self.stored_dim = stored_dim
-        super().__init__(collection, f"{describe_unreadable_dim(collection, stored_dim)} {NOTHING_WRITTEN}")
+        consequence = LEFT_OUT if on_read else NOTHING_WRITTEN
+        super().__init__(collection, f"{describe_unreadable_dim(collection, stored_dim)} {consequence}")
 
 
 class StampWriteError(StampGuardError):

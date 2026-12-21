@@ -14,7 +14,12 @@ from rag_mcp.log.timestamps import (
 )
 from rag_mcp.tools import ToolContext
 from rag_mcp.tools.helpers import ToolCall, guard_tool, stamp_rejection, write_rejection
-from rag_mcp.tools.search_diagnostics import SearchDiagnostics, collection_name
+from rag_mcp.tools.search_diagnostics import (
+    SearchDiagnostics,
+    collection_name,
+    record_query_failure,
+    stamp_rejected,
+)
 
 _ctx: ToolContext | None = None
 
@@ -361,6 +366,12 @@ def _search_logs_sync(
     succeeded_here = False
 
     for proj_name, col in collections_to_search:
+        # A collection indexed with another model gets no query embedding
+        # (spec docker-deploy-hardening R3.5). A filter-only search runs
+        # whatever the stamp says (R3.8).
+        if has_query and stamp_rejected(diag, _ctx.store, col, proj_name):
+            failed.append(collection_name(col))
+            continue
         try:
             if has_time_filter:
                 _ensure_epoch_fields(col)
@@ -426,7 +437,10 @@ def _search_logs_sync(
             print(f"[search_logs] Error querying collection {proj_name}: {e}", file=sys.stderr)
             # One try also covers the epoch backfill and the query encoding:
             # they are recorded under the stage of the path.
-            diag.record("collection_query" if has_query else "get", collection_name(col), e, project=proj_name)
+            if has_query:
+                record_query_failure(diag, _ctx.store, "collection_query", col, e, proj_name)
+            else:
+                diag.record("get", collection_name(col), e, project=proj_name)
             failed.append(collection_name(col))
             continue
         diag.succeeded(collection_name(col))
