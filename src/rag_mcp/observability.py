@@ -3,8 +3,10 @@ Structured (JSON) event logging for the RAG MCP server.
 
 Every event is one JSON object, emitted as a single line to two sinks:
 
-  1. stderr  — always. MCP clients (Kiro, VS Code) capture the server's stderr,
-     so this replaces the old free-text ``[tool] ...`` lines.
+  1. stderr  — on by default. MCP clients (Kiro, VS Code) capture the server's
+     stderr, so this replaces the old free-text ``[tool] ...`` lines.
+     ``RAG_OBSERVABILITY_STDERR=0`` (or ``false``, ``no``, ``off``) turns it
+     off, together with the ``[observability] WARNING`` lines.
   2. A JSONL file — only when a path is known. Resolved, highest priority first:
        a. ``RAG_OBSERVABILITY_LOG_PATH`` env var (explicit override)
        b. the path passed to ``configure()`` by the server at startup
@@ -93,6 +95,11 @@ from typing import Any
 
 ENV_LOG_PATH = "RAG_OBSERVABILITY_LOG_PATH"
 DEFAULT_LOG_RELATIVE_PATH = Path("observability") / "events.jsonl"
+# Turns the stderr sink off (events and ``[observability]`` warnings). A client
+# that never reads the server's stderr fills the pipe, and a blocked write
+# would stall every tool call (plan item P0-4).
+ENV_STDERR = "RAG_OBSERVABILITY_STDERR"
+_STDERR_OFF_VALUES = frozenset({"0", "false", "no", "off"})
 
 # Queries are user-supplied free text; cap what we persist (same limit the old
 # free-text line used).
@@ -137,6 +144,13 @@ def resolve_log_path() -> Path | None:
     return _configured_path
 
 
+def stderr_enabled() -> bool:
+    """False when ``RAG_OBSERVABILITY_STDERR`` is ``0``, ``false``, ``no`` or
+    ``off`` (any case, surrounding spaces ignored). Unset or any other value
+    keeps the stderr sink on. Read on every call, like the log path."""
+    return os.environ.get(ENV_STDERR, "").strip().lower() not in _STDERR_OFF_VALUES
+
+
 # ---------------------------------------------------------------------------
 # Emission
 # ---------------------------------------------------------------------------
@@ -167,6 +181,11 @@ def _warn_once(kind: str, text: str) -> None:
     Best effort: if stderr itself is the broken sink, the warning is usually
     lost too. Never raises.
     """
+    # The warnings use the same pipe as the events, so the switch covers them.
+    # Checked before marking the kind, so a warning suppressed while stderr is
+    # off is still reported once stderr is back on.
+    if not stderr_enabled():
+        return
     with _warned_lock:
         if kind in _warned:
             return
@@ -280,6 +299,8 @@ def _serialize(record: dict[str, Any]) -> str | None:
 
 
 def _write_stderr_line(line: str) -> None:
+    if not stderr_enabled():
+        return
     # ``print(file=None)`` would fall back to stdout, which is the MCP
     # JSON-RPC channel in stdio mode: write nothing when there is no stderr.
     stream = sys.stderr

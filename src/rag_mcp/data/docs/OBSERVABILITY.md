@@ -19,8 +19,17 @@ Every event is written to **two sinks**:
 
 | Sink | When | Notes |
 |---|---|---|
-| **stderr** | always | MCP clients (Kiro, VS Code) capture the server's stderr; `docker logs` shows it in Docker mode. Replaces the old free-text `[tool] ...` result lines. Other free-text diagnostics still share stderr (`[index_log_file] ...` progress, `[search_logs] Error querying collection ...`, `[startup] ...`): only lines starting with `{` are events, which is why the recipes below `grep` for `"event":`. |
+| **stderr** | on by default (see below) | MCP clients (Kiro, VS Code) capture the server's stderr; `docker logs` shows it in Docker mode. Replaces the old free-text `[tool] ...` result lines. Other free-text diagnostics still share stderr (`[index_log_file] ...` progress, `[search_logs] Error querying collection ...`, `[startup] ...`): only lines starting with `{` are events, which is why the recipes below `grep` for `"event":`. |
 | **JSONL file** | when a path is known (see below) | Append-only, one JSON object per line. Shared by the server **and** the indexer, so a `rag-mcp index` run's embedding failures land in the same file the server writes to. |
+
+Set `RAG_OBSERVABILITY_STDERR=0` to turn the stderr sink off. `false`, `no` and `off` also work,
+in any case. Unset, or any other value, keeps it on. With stderr off, events still go to the
+JSONL file and to the counters, and the `[observability] WARNING` lines are not printed either.
+Use it when the MCP client does not read the server's stderr: once that pipe is full, every write
+blocks and tool calls hang. The switch covers only the events and those warnings. Other free-text
+lines (`[startup] ...`, `[reindex] ...`, `[search_logs] ...`) are still written. They are written
+much less often than the events, which come one per tool call, but they can still fill a pipe
+that nobody reads.
 
 The file path is resolved once per process, highest priority first:
 

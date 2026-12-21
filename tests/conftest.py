@@ -15,6 +15,13 @@ def pytest_sessionstart(session: pytest.Session) -> None:
         raise pytest.UsageError(f"Invalid JSON case packs detected:\n{details}")
 
 
+@pytest.fixture(autouse=True)
+def _observability_stderr_on(monkeypatch):
+    """Many tests read the JSON events from stderr. A developer shell with
+    ``RAG_OBSERVABILITY_STDERR=0`` would silence them, so clear it."""
+    monkeypatch.delenv("RAG_OBSERVABILITY_STDERR", raising=False)
+
+
 _TOOL_MODULES = ("search", "documents", "management", "logs", "metrics")
 
 

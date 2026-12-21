@@ -1,6 +1,7 @@
 # Plan: observability hardening
 
-Status: **P0-1, P1-1 and P1-2 implemented. All other items are proposed, not implemented.**
+Status: **P0-1, P1-1 and P1-2 implemented, and part (1) of P0-4. All other items are proposed, not
+implemented.**
 Assessment of the observability layer on 2026-11-06, reviewed again on 2026-11-06 and on
 2026-12-18 against the code after step 1 (see [Review log](#review-log)). Items are ordered by
 priority. IDs (`P0-1`, `P1-2`, ...) are what commits and PRs should reference. From this
@@ -360,6 +361,11 @@ loaded by `tests/mcp_tools/test_mcp_tools.py:26`) asserts `PROJECT A`, `PROJECT 
 
 ### P0-4. A stderr pipe that nobody reads hangs the server [reproduced]
 
+- **Status:** part (1) implemented on 2026-12-20: `RAG_OBSERVABILITY_STDERR` (`observability.py`,
+  `stderr_enabled()`), with tests in `tests/observability/test_stderr_switch.py`, including the
+  blocked-pipe probe. Accepted values are `0`, `false`, `no` and `off`. The switch also silences
+  the `[observability] WARNING` lines. Other free-text stderr lines are not covered. Part (2) is
+  open.
 - **Where:** `_write_stderr_line` (`observability.py:282`) writes synchronously with `print`.
   A write to a full pipe blocks. P0-1's `try/except` cannot help, because nothing is raised.
 - **Evidence:** a child process whose stderr is a pipe the parent never reads, emitting 5,000
@@ -551,7 +557,7 @@ that quote them (for example `test_embed_failure_log.py:223` asserts
 |---|---|---|
 | 0 | Baseline | `tests/observability`: 378 passed on 2026-12-18. Run the full suite once before step 2. |
 | 1 | P0-1, P1-1, P1-2 | **Done.** |
-| 2 | P0-4 (1) | The stderr switch. Small and independent. Document it in `doc/OBSERVABILITY.md` and the bundled copy. |
+| 2 | P0-4 (1) | **Done.** |
 | 3 | P0-2 | Adds the `ContextVar` current-call mechanism, `error_type` and `unhandled_calls`. Rewrite the escaped-exception paragraph of `doc/OBSERVABILITY.md` ("This is the one remaining gap") and its bundled copy (via `scripts/sync_package_data.py`, `test_docs.py` checks that they match). Update the `tool-call-outcome` plan status and its pinned test. |
 | 4 | P0-3 (a) | Reuses step 3's context var for `degraded`. Introduces the `WARNING` level and the `SearchDiagnostics` collector. The `stamp` stage is wired once the `docker-deploy-hardening` stamp code exists. |
 | 5 | P0-3 (b) | Separate PR. Needs the contract decision, step 3, and the updates to the pinned tests and the casepack listed in P0-3. `docker-deploy-hardening` Requirement 5 is checked against it. |
