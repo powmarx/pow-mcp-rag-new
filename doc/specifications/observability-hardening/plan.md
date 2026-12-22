@@ -595,7 +595,7 @@ that quote them (for example `test_embed_failure_log.py:223` asserts
 | 5 | P0-3 (b) | **Done.** `docker-deploy-hardening` Requirement 5 is checked against it. |
 | 6 | P0-4 (2) | **Done.** |
 | 7 | P3-4, then P1-3 and P1-4 | P3-4 **done**: `observability.configure_from_config()`. P1-3 **done**: every text parameter cut to 500 characters, `query` to 100. P1-4 **done**: `run_id`, `component` and `version` in every event. |
-| 8 | P2 | Independent of each other except P2-4, which needs step 3. P2-2 first. |
+| 8 | P2 | P2-2 **done**: `index_run`, `index_file_failure` and `index_prune`. The others are independent of each other except P2-4, which needs step 3. |
 | 9 | P3 | On demand. |
 
 ## Compatibility rules for every step

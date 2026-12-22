@@ -86,7 +86,7 @@ Every record carries the same **envelope**:
 |---|---|---|
 | `ts` | string | UTC timestamp, ISO 8601 with milliseconds: `2026-04-28T05:10:00.123Z` |
 | `level` | string | `INFO`, `WARNING` or `ERROR` |
-| `event` | string | Event type: `tool_call`, `search_degraded`, `embed_failure` or `log_epoch_backfill` |
+| `event` | string | Event type: `tool_call`, `search_degraded`, `embed_failure`, `log_epoch_backfill`, `index_run`, `index_file_failure` or `index_prune` |
 | `pid` | int | OS process id. In Docker every process is PID 1, so `run_id` tells runs apart |
 | `run_id` | string | Random 8-hex id of the process run, the same in every event of one process. The server and the indexer are separate runs writing to the same file. `rag-mcp get_metrics` counts processes by it |
 | `component` | string | `server` or `indexer`, the entry point that wrote the event. Absent for events written outside them, for example by a test |
@@ -244,6 +244,71 @@ silent.
 {"ts":"2026-10-30T22:35:57.508Z","level":"INFO","event":"log_epoch_backfill","pid":2052,"message":"backfilled epoch timestamps on 3/3 legacy log chunks in rag_logs (3 checked) in 116ms","collection":"rag_logs","records_checked":3,"records_missing":3,"records_updated":3,"duration_ms":115.9}
 ```
 
+### `index_run` (level `INFO`, `WARNING` or `ERROR`)
+
+One event per project indexed by the indexing pipeline, written when the project ends, whatever
+the outcome. The pipeline runs for `rag-mcp index` / `python indexer.py`, the server's background
+reindex and the `add_project` tool. The other indexing tools (`add_file`, `add_folder`,
+`add_pattern`, `index_log_file`) do not use it and are recorded by their `tool_call` only. The
+existing stderr lines (`[reindex] ...`, `Done ...`) are unchanged. The level is `INFO`, `WARNING`
+when a file failed, and `ERROR` when the outcome is `rejected` or `error`.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `project` | string | Project name from `config.yaml` |
+| `collection` | string | ChromaDB collection name, e.g. `rag_docs` |
+| `reset` | bool | `true` for a `--reset` run |
+| `outcome` | string | `ok`, `cancelled` (the reindex was cancelled), `rejected` (the collection stamp names another model, the stamp could not be written or the reset delete failed) or `error` (another exception, or a base path that does not exist) |
+| `files_matched` | int | Paths matched by the project's patterns |
+| `files_processed` | int | Files read and indexed without error, unchanged files included |
+| `files_skipped` | int | Paths that are not files, PDFs with an up-to-date `.md` next to them, log files over 5 MB and files that cannot be read |
+| `files_failed` | int | Files that failed, one `index_file_failure` each |
+| `chunks` | int | Chunks written |
+| `duration_ms` | float | Time of the whole project, one decimal, monotonic clock |
+| `error_type` | string | **Only when an exception ended the run.** Exception class name, e.g. `StampMismatchError` |
+| `error` | string | **Only when `outcome` is `rejected` or `error`.** The error message, truncated to 500 characters |
+
+```json
+{"ts":"2026-12-22T14:02:11.350Z","level":"WARNING","event":"index_run","pid":1,"run_id":"3f9c2a1b","component":"indexer","version":"1.2.1","message":"index run of docs: 42 files matched, 40 processed, 1 skipped, 1 failed, 120 chunks in 3512ms","project":"docs","collection":"rag_docs","reset":false,"outcome":"ok","files_matched":42,"files_processed":40,"files_skipped":1,"files_failed":1,"chunks":120,"duration_ms":3511.8}
+```
+
+### `index_file_failure` (level `WARNING`)
+
+One event per file that could not be indexed while the project went on. The file's previous
+chunks, if any, are left as they were.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `project` | string | Project name |
+| `file` | string | Path of the file, relative to the project's `base_path` |
+| `stage` | string | `index` (reading, chunking, embedding or writing the file) or `offset` (storing the byte offset of a log file after its chunks were written) |
+| `error_type` | string | Exception class name |
+| `error` | string | Exception message, truncated to 500 characters |
+
+```json
+{"ts":"2026-12-22T14:02:10.902Z","level":"WARNING","event":"index_file_failure","pid":1,"run_id":"3f9c2a1b","component":"indexer","version":"1.2.1","message":"failed to index guide.md in docs: RuntimeError: boom","project":"docs","file":"guide.md","stage":"index","error_type":"RuntimeError","error":"boom"}
+```
+
+### `index_prune` (level `INFO` or `ERROR`)
+
+One event per `--prune` on a project whose collection exists, also when nothing was removed. The
+level is `ERROR` when the prune was rejected.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `project` | string | Project name |
+| `collection` | string | ChromaDB collection name |
+| `outcome` | string | `ok`, or `rejected` when the collection stamp names another model |
+| `files_checked` | int | Indexed files compared with the disk |
+| `files_pruned` | int | Files whose chunks were removed because the file no longer exists |
+| `duration_ms` | float | Time of the prune, one decimal, monotonic clock |
+| `error_type` | string | **Only when `outcome` is `rejected`.** Exception class name |
+| `error` | string | **Only when `outcome` is `rejected`.** The error message, truncated to 500 characters |
+
+```json
+{"ts":"2026-12-22T14:01:58.114Z","level":"INFO","event":"index_prune","pid":1,"run_id":"3f9c2a1b","component":"indexer","version":"1.2.1","message":"pruned 3 of 120 indexed files from docs in 45ms","project":"docs","collection":"rag_docs","outcome":"ok","files_checked":120,"files_pruned":3,"duration_ms":45.2}
+```
+
 ---
 
 ## Counters
@@ -268,6 +333,11 @@ that holds them, live in memory only, and reset when the process exits.
 | `embed_failures` | `total` | Number of `embed_failure` events |
 | | `by_kind` | Split `documents` / `query` |
 | | `by_error_type` | Split by exception class |
+| `indexing` | `runs` | Number of `index_run` events |
+| | `by_outcome` | The same, split by `outcome` |
+| | `chunks_total` | Sum of `chunks` |
+| | `file_failures.total` / `.by_stage` / `.by_error_type` | Number of `index_file_failure` events, and the same split by stage and by exception class |
+| | `prunes` / `files_pruned_total` | Number of `index_prune` events, and the sum of `files_pruned` |
 | `log_epoch_backfills` | `events` | Number of `log_epoch_backfill` events. Because only backfills that updated something emit, this is **"backfills with updates"**, not "checks performed". |
 | | `records_updated_total` | Sum of `records_updated` |
 | | `by_collection.<name>.events` / `.records_updated` | The same, per collection |
@@ -283,7 +353,7 @@ There are two ways to read them, and they answer different questions:
 | Extra block | `process` — `pid`, `run_id`, `started_at`, `uptime_seconds`, `stderr_dropped_events` | `file` — `path`, `exists`, `lines_total`, `lines_parsed`, `lines_skipped`, `first_ts`, `last_ts`, `process_count` (distinct `run_id` values, and distinct `pid` values for records written before `run_id` existed) |
 | `source` value | `"live"` | `"jsonl_replay"` |
 
-Both produce the same `tool_calls` / `embed_failures` / `log_epoch_backfills` sections with
+Both produce the same `tool_calls` / `search_degraded` / `embed_failures` / `indexing` / `log_epoch_backfills` sections with
 identical semantics — they are computed by the same code from the same events — so the two
 outputs can be diffed. A difference means "events from other processes" or "events that did not
 reach the file", nothing else.
@@ -333,6 +403,14 @@ embedding failures since the server started?".
     "total": 1,
     "by_kind": {"query": 1},
     "by_error_type": {"RuntimeError": 1}
+  },
+  "indexing": {
+    "runs": 0,
+    "by_outcome": {},
+    "chunks_total": 0,
+    "file_failures": {"total": 0, "by_stage": {}, "by_error_type": {}},
+    "prunes": 0,
+    "files_pruned_total": 0
   },
   "log_epoch_backfills": {
     "events": 1,
@@ -394,6 +472,9 @@ When some of the errors were exceptions that escaped a tool body, the line reads
 When the session has `search_degraded` events, a `Search degraded:` block with the number of
 events, the degraded calls and the split by stage and reason appears after the tool table.
 
+When the file has indexing events, an `Indexing:` block with the runs, chunks, file failures and
+prunes, and the split by outcome and by failure stage, appears before the log-epoch backfills.
+
 JSON report — identical sections, `file` instead of `process`:
 
 ```json
@@ -412,6 +493,7 @@ JSON report — identical sections, `file` instead of `process`:
   "tool_calls": { "...": "same shape as the MCP tool" },
   "search_degraded": { "...": "..." },
   "embed_failures": { "...": "..." },
+  "indexing": { "...": "..." },
   "log_epoch_backfills": { "...": "..." }
 }
 ```

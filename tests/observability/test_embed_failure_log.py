@@ -224,7 +224,11 @@ def test_indexing_pipeline_outer_message_unchanged_and_event_emitted(tmp_path, c
     # ...plus exactly one structured event
     recs = _embed_failures(_json_lines(lines))
     assert len(recs) == 1 and recs[0]["kind"] == "documents" and recs[0]["batch_size"] == 1
-    assert _file_records(log_file) == recs
+    file_records = _file_records(log_file)
+    assert [r for r in file_records if r["event"] == "embed_failure"] == recs
+    # The indexing events of the same run (plan item P2-2).
+    assert [(r["event"], r.get("file")) for r in file_records if r["event"].startswith("index_")] == [
+        ("index_file_failure", "bad.md"), ("index_run", None)]
 
 
 def test_search_docs_error_string_unchanged_and_event_emitted(capsys, log_file, monkeypatch):

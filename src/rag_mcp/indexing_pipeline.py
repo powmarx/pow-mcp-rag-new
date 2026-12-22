@@ -8,16 +8,33 @@ for the document indexing workflow.
 import glob
 import os
 import sys
+import time
+from dataclasses import dataclass
 from pathlib import Path
 
 from rich.console import Console
 
+from rag_mcp import observability
 from rag_mcp.chroma_store import ChromaStore
 from rag_mcp.chunker import Chunker, chunk_metadatas
 from rag_mcp.collection_stamp import StampGuardError, dimension_rejection
 from rag_mcp.config_loader import AppConfig, ProjectConfig, SourcePattern
 from rag_mcp.embedding_generator import EmbeddingGenerator
 from rag_mcp.file_reader import FileContent, FileReader
+
+
+@dataclass
+class _RunStats:
+    """What one ``index_project`` call did, for its ``index_run`` event
+    (plan item P2-2)."""
+
+    outcome: str = "ok"
+    error: str | None = None
+    files_matched: int = 0
+    files_processed: int = 0
+    files_skipped: int = 0
+    files_failed: int = 0
+    chunks: int = 0
 
 
 class IndexingPipeline:
@@ -56,17 +73,67 @@ class IndexingPipeline:
         Checks is_cancelled() between files for responsive cancellation.
         Skips log files > 5MB (use index_log_file tool for those).
 
+        Emits one ``index_run`` event when it ends, whatever the outcome, and
+        one ``index_file_failure`` per file that failed (plan item P2-2).
+
         Args:
             project: Project configuration to index.
             reset: If True, delete existing collection first.
             is_cancelled: Optional callable returning True if indexing should stop.
         """
+        run = _RunStats()
+        start = time.perf_counter()
+        self._run = run
+        try:
+            total = self._index_project(project, reset, is_cancelled, run)
+        except StampGuardError as e:
+            self._emit_run(project, reset, run, start, "rejected", error=e.message, error_type=type(e).__name__)
+            raise
+        except Exception as e:
+            self._emit_run(project, reset, run, start, "error", error=str(e), error_type=type(e).__name__)
+            raise
+        finally:
+            self._run = None
+        self._emit_run(project, reset, run, start, run.outcome, error=run.error)
+        return total
+
+    def _emit_run(self, project, reset, run: _RunStats, start: float, outcome: str, error=None, error_type=None) -> None:
+        observability.log_index_run_event(
+            project=project.name,
+            collection=self._collection_name_of(project.name),
+            reset=reset,
+            outcome=outcome,
+            files_matched=run.files_matched,
+            files_processed=run.files_processed,
+            files_skipped=run.files_skipped,
+            files_failed=run.files_failed,
+            chunks=run.chunks,
+            duration_ms=(time.perf_counter() - start) * 1000,
+            error=error,
+            error_type=error_type,
+        )
+
+    def _collection_name_of(self, project_name: str) -> str:
+        try:
+            return str(self.store._collection_name(project_name))
+        except Exception:
+            return project_name
+
+    def _file_failed(self, project_name: str, relative_path: str, stage: str, exc: Exception) -> None:
+        """One file failed and the run goes on (plan item P2-2)."""
+        run = getattr(self, "_run", None)
+        if run is not None:
+            run.files_failed += 1
+        observability.log_index_file_failure_event(project_name, relative_path, stage, exc)
+
+    def _index_project(self, project: ProjectConfig, reset: bool, is_cancelled, run: _RunStats) -> int:
         self.console.print(f"\n[bold blue]Indexing: {project.name}[/bold blue]")
         self.console.print(f"  Path: {project.base_path}")
 
         base_path = Path(project.base_path)
         if not base_path.exists():
             self.console.print(f"  [red]Error: Base path does not exist[/red]")
+            run.outcome, run.error = "error", f"base path does not exist: {project.base_path}"
             return 0
 
         # Reset collection if requested
@@ -98,6 +165,7 @@ class IndexingPipeline:
             for f in files:
                 all_file_sources.append((f, source))
         total_files = len(all_file_sources)
+        run.files_matched = total_files
 
         MAX_LOG_FILE_SIZE = 5 * 1024 * 1024  # 5 MB — skip larger log files
 
@@ -108,10 +176,12 @@ class IndexingPipeline:
                     f"[reindex] {project.name}: cancelled at {file_idx}/{total_files}",
                     file=sys.stderr,
                 )
+                run.outcome = "cancelled"
                 break
 
             filepath = Path(filepath_str)
             if not filepath.is_file():
+                run.files_skipped += 1
                 continue
 
             # Skip a PDF when a fresh converted .md sibling exists — the .md is
@@ -120,16 +190,20 @@ class IndexingPipeline:
             if filepath.suffix.lower() == ".pdf":
                 md_sibling = filepath.with_suffix(".md")
                 if md_sibling.exists() and md_sibling.stat().st_mtime >= filepath.stat().st_mtime:
+                    run.files_skipped += 1
                     continue
 
             # Skip large log files (use index_log_file tool for those)
             if source.type == "log" and filepath.stat().st_size > MAX_LOG_FILE_SIZE:
+                run.files_skipped += 1
                 continue
 
             file_content = self.file_reader.read(filepath, base_path)
             if file_content is None:
+                run.files_skipped += 1
                 continue
 
+            failed_before = run.files_failed
             try:
                 chunks_created = self._process_file(
                     collection, file_content, source, project.name
@@ -144,8 +218,14 @@ class IndexingPipeline:
                     f"{file_content.relative_path}: {type(e).__name__}: {e}",
                     file=sys.stderr,
                 )
+                self._file_failed(project.name, file_content.relative_path, "index", e)
                 continue
             total_chunks += chunks_created
+            run.chunks = total_chunks
+            # A log file whose indexing or offset failed was counted as failed
+            # by its own handler.
+            if run.files_failed == failed_before:
+                run.files_processed += 1
             processed_files += 1
 
             # Progress every 20% of files
@@ -168,7 +248,16 @@ class IndexingPipeline:
         collection = self.store.get_collection(project.name)
         if collection is None:
             return 0
-        self.store.ensure_writable(collection)
+        start = time.perf_counter()
+        name = self._collection_name_of(project.name)
+        try:
+            self.store.ensure_writable(collection)
+        except StampGuardError as e:
+            observability.log_index_prune_event(
+                project.name, name, 0, 0, duration_ms=(time.perf_counter() - start) * 1000,
+                outcome="rejected", error=e.message, error_type=type(e).__name__,
+            )
+            raise
 
         indexed_files = self.store.get_all_indexed_files(collection)
         pruned = 0
@@ -185,6 +274,9 @@ class IndexingPipeline:
         if pruned:
             self.console.print(f"  [green]Pruned {pruned} stale files[/green]")
 
+        observability.log_index_prune_event(
+            project.name, name, len(indexed_files), pruned, duration_ms=(time.perf_counter() - start) * 1000,
+        )
         return pruned
 
     def _process_file(
@@ -349,6 +441,7 @@ class IndexingPipeline:
                 f"WARNING: Error indexing log file '{file_content.relative_path}': {e}",
                 file=sys.stderr,
             )
+            self._file_failed(project_name, file_content.relative_path, "index", e)
             return 0
 
         # Handle file with no parseable lines
@@ -372,6 +465,7 @@ class IndexingPipeline:
                 f"WARNING: Failed to update offset for '{file_content.relative_path}': {e}",
                 file=sys.stderr,
             )
+            self._file_failed(project_name, file_content.relative_path, "offset", e)
 
         return chunks_created
 

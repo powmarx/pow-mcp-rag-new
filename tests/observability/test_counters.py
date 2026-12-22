@@ -23,7 +23,7 @@ from rag_mcp import observability
 from rag_mcp.embedding_generator import EmbeddingGenerator
 from rag_mcp.tools.helpers import log_tool_call
 
-SECTIONS = {"tool_calls", "embed_failures", "log_epoch_backfills", "search_degraded"}
+SECTIONS = {"tool_calls", "embed_failures", "log_epoch_backfills", "search_degraded", "indexing"}
 
 
 @pytest.fixture(autouse=True)

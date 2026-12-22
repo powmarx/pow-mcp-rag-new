@@ -817,6 +817,137 @@ def log_log_epoch_backfill_event(
 
 
 # ---------------------------------------------------------------------------
+# Events: index_run, index_file_failure, index_prune (plan item P2-2)
+# ---------------------------------------------------------------------------
+
+INDEX_RUN_OUTCOMES = ("ok", "cancelled", "rejected", "error")
+INDEX_FILE_STAGES = ("index", "offset")
+INDEX_PRUNE_OUTCOMES = ("ok", "rejected")
+
+
+def _error_fields(error: Any, error_type: str | None) -> dict[str, Any]:
+    fields: dict[str, Any] = {}
+    if error_type:
+        fields["error_type"] = error_type
+    if error is not None:
+        fields["error"] = _truncate(_safe_str(error), MAX_ERROR_CHARS)
+    return fields
+
+
+@_never_raises
+def log_index_run_event(
+    project: str,
+    collection: str,
+    reset: bool,
+    outcome: str,
+    files_matched: int,
+    files_processed: int,
+    files_skipped: int,
+    files_failed: int,
+    chunks: int,
+    *,
+    duration_ms: float,
+    error: Any = None,
+    error_type: str | None = None,
+) -> dict[str, Any]:
+    """Emit one ``index_run`` event at the end of ``index_project``.
+
+    ``outcome``: ``ok``, ``cancelled``, ``rejected`` (a stamp guard error) or
+    ``error`` (another exception, or a missing base path). ``error`` is the
+    message only, ``error_type`` the exception class when one ended the run.
+    """
+    duration_ms = _elapsed_ms(None, duration_ms)
+    if outcome in ("rejected", "error"):
+        level = "ERROR"
+        verb = "rejected" if outcome == "rejected" else "failed"
+        detail = _safe_str(error)
+        if outcome == "error" and error_type:
+            detail = f"{error_type}: {detail}"
+        message = f"index run of {project} {verb}: {detail}"
+    else:
+        level = "WARNING" if files_failed else "INFO"
+        message = (
+            f"index run of {project}: {files_matched} files matched, {files_processed} processed, "
+            f"{files_skipped} skipped, {files_failed} failed, {chunks} chunks in {duration_ms:.0f}ms"
+        )
+        if outcome == "cancelled":
+            message += " (cancelled)"
+    return emit(
+        "index_run",
+        _truncate(message, MAX_ERROR_CHARS),
+        level=level,
+        project=project,
+        collection=collection,
+        reset=bool(reset),
+        outcome=outcome,
+        files_matched=files_matched,
+        files_processed=files_processed,
+        files_skipped=files_skipped,
+        files_failed=files_failed,
+        chunks=chunks,
+        duration_ms=duration_ms,
+        **_error_fields(error, error_type),
+    )
+
+
+@_never_raises
+def log_index_file_failure_event(project: str, file: str, stage: str, error: BaseException) -> dict[str, Any]:
+    """Emit one ``index_file_failure`` event (level WARNING): one file could
+    not be indexed and the run went on. ``stage`` is ``index`` or ``offset``
+    (the log offset could not be stored after the chunks were written)."""
+    error_type = type(error).__name__
+    error_text = _truncate(_safe_str(error), MAX_ERROR_CHARS)
+    if stage == "offset":
+        head = f"failed to store the log offset of {file} in {project}"
+    else:
+        head = f"failed to index {file} in {project}"
+    return emit(
+        "index_file_failure",
+        _truncate(f"{head}: {error_type}: {error_text}", MAX_ERROR_CHARS),
+        level="WARNING",
+        project=project,
+        file=file,
+        stage=stage,
+        error_type=error_type,
+        error=error_text,
+    )
+
+
+@_never_raises
+def log_index_prune_event(
+    project: str,
+    collection: str,
+    files_checked: int,
+    files_pruned: int,
+    *,
+    duration_ms: float,
+    outcome: str = "ok",
+    error: Any = None,
+    error_type: str | None = None,
+) -> dict[str, Any]:
+    """Emit one ``index_prune`` event at the end of ``prune_project``.
+    ``outcome`` is ``ok`` or ``rejected`` (a stamp guard error)."""
+    duration_ms = _elapsed_ms(None, duration_ms)
+    if outcome == "rejected":
+        level, message = "ERROR", f"prune of {project} rejected: {_safe_str(error)}"
+    else:
+        level = "INFO"
+        message = f"pruned {files_pruned} of {files_checked} indexed files from {project} in {duration_ms:.0f}ms"
+    return emit(
+        "index_prune",
+        _truncate(message, MAX_ERROR_CHARS),
+        level=level,
+        project=project,
+        collection=collection,
+        outcome=outcome,
+        files_checked=files_checked,
+        files_pruned=files_pruned,
+        duration_ms=duration_ms,
+        **_error_fields(error, error_type),
+    )
+
+
+# ---------------------------------------------------------------------------
 # Counters
 # ---------------------------------------------------------------------------
 
@@ -825,7 +956,10 @@ _PROCESS_STARTED_AT = time.time()
 _PROCESS_STARTED_PERF = time.perf_counter()
 
 
-_COUNTED_EVENTS = ("tool_call", "embed_failure", "log_epoch_backfill", "search_degraded")
+_COUNTED_EVENTS = (
+    "tool_call", "embed_failure", "log_epoch_backfill", "search_degraded",
+    "index_run", "index_file_failure", "index_prune",
+)
 
 
 class _InvalidField(ValueError):
@@ -912,6 +1046,12 @@ def _parse_counted(record: dict[str, Any]) -> tuple[str, tuple] | None:
         return event, (_name_field(record, "kind"), _name_field(record, "error_type"))
     if event == "log_epoch_backfill":
         return event, (_name_field(record, "collection"), _count_field(record, "records_updated", 0))
+    if event == "index_run":
+        return event, (_name_field(record, "outcome"), _count_field(record, "chunks", 0))
+    if event == "index_file_failure":
+        return event, (_name_field(record, "stage"), _name_field(record, "error_type"))
+    if event == "index_prune":
+        return event, (_count_field(record, "files_pruned", 0),)
     return None
 
 
@@ -941,6 +1081,12 @@ class _Counters:
             self._backfills_by_collection: dict[str, dict[str, int]] = {}
             self._degraded_by_stage: dict[str, int] = {}
             self._degraded_by_reason: dict[str, int] = {}
+            self._index_runs_by_outcome: dict[str, int] = {}
+            self._index_chunks = 0
+            self._file_failures_by_stage: dict[str, int] = {}
+            self._file_failures_by_error_type: dict[str, int] = {}
+            self._prunes = 0
+            self._files_pruned = 0
 
     def ingest(self, record: dict[str, Any]) -> bool:
         """Fold one event record into the counters. Returns False, counting
@@ -995,6 +1141,20 @@ class _Counters:
                 self._embed_failures_by_error_type[error_type] = (
                     self._embed_failures_by_error_type.get(error_type, 0) + 1
                 )
+            elif event == "index_run":
+                outcome, chunks = values
+                self._index_runs_by_outcome[outcome] = self._index_runs_by_outcome.get(outcome, 0) + 1
+                self._index_chunks += chunks
+            elif event == "index_file_failure":
+                stage, error_type = values
+                self._file_failures_by_stage[stage] = self._file_failures_by_stage.get(stage, 0) + 1
+                self._file_failures_by_error_type[error_type] = (
+                    self._file_failures_by_error_type.get(error_type, 0) + 1
+                )
+            elif event == "index_prune":
+                (files_pruned,) = values
+                self._prunes += 1
+                self._files_pruned += files_pruned
             else:  # log_epoch_backfill
                 collection, records_updated = values
                 c = self._backfills_by_collection.setdefault(collection, {"events": 0, "records_updated": 0})
@@ -1035,6 +1195,18 @@ class _Counters:
                     "total": sum(self._embed_failures_by_kind.values()),
                     "by_kind": dict(sorted(self._embed_failures_by_kind.items())),
                     "by_error_type": dict(sorted(self._embed_failures_by_error_type.items())),
+                },
+                "indexing": {
+                    "runs": sum(self._index_runs_by_outcome.values()),
+                    "by_outcome": dict(sorted(self._index_runs_by_outcome.items())),
+                    "chunks_total": self._index_chunks,
+                    "file_failures": {
+                        "total": sum(self._file_failures_by_stage.values()),
+                        "by_stage": dict(sorted(self._file_failures_by_stage.items())),
+                        "by_error_type": dict(sorted(self._file_failures_by_error_type.items())),
+                    },
+                    "prunes": self._prunes,
+                    "files_pruned_total": self._files_pruned,
                 },
                 "log_epoch_backfills": {
                     # Only backfills that updated something emit an event, so
@@ -1196,6 +1368,19 @@ def format_metrics_text(snapshot: dict[str, Any]) -> str:
         out.append("  by kind      : " + ", ".join(f"{k}={v}" for k, v in ef["by_kind"].items()))
         out.append("  by error type: " + ", ".join(f"{k}={v}" for k, v in ef["by_error_type"].items()))
 
+    ix = snapshot.get("indexing") or {}
+    failures = (ix.get("file_failures") or {}).get("total", 0)
+    if ix.get("runs") or failures or ix.get("prunes"):
+        out.append("")
+        out.append(
+            f"Indexing: {ix['runs']} run(s), {ix['chunks_total']} chunk(s), {failures} file failure(s), "
+            f"{ix['prunes']} prune(s) ({ix['files_pruned_total']} file(s) pruned)"
+        )
+        if ix["by_outcome"]:
+            out.append("  by outcome       : " + ", ".join(f"{k}={v}" for k, v in ix["by_outcome"].items()))
+        if failures:
+            out.append("  failures by stage: " + ", ".join(
+                f"{k}={v}" for k, v in ix["file_failures"]["by_stage"].items()))
     bf = snapshot["log_epoch_backfills"]
     out.append("")
     out.append(

@@ -99,11 +99,20 @@ def test_documented_field_lists_match_the_emitted_records(capsys, tmp_path):
     with pytest.raises(RuntimeError):
         gen.encode(["a"])
     backfill = observability.log_log_epoch_backfill_event("rag_logs", 1, 1, 1, time.time())
+    index_run = observability.log_index_run_event(
+        "docs", "rag_docs", False, "rejected", 1, 0, 0, 0, 0,
+        duration_ms=1.0, error="x", error_type="StampMismatchError",
+    )
+    file_failure = observability.log_index_file_failure_event("docs", "a.md", "index", RuntimeError("x"))
+    prune = observability.log_index_prune_event(
+        "docs", "rag_docs", 1, 0, duration_ms=1.0, outcome="rejected", error="x", error_type="E",
+    )
     capsys.readouterr()
 
     doc = _doc()
     embed_fields = {"kind", "batch_size", "model", "error_type", "error"}
-    for field in set(tool) | set(tool_error) | embed_fields | set(backfill):
+    indexing = set(index_run) | set(file_failure) | set(prune)
+    for field in set(tool) | set(tool_error) | embed_fields | set(backfill) | indexing:
         assert f"`{field}`" in doc, f"field {field!r} emitted but not documented"
 
 

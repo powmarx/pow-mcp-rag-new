@@ -38,6 +38,11 @@ Changes since 1.2.1 (2026-08-13).
 - `rag-mcp index --add-project` falls back to the configured `index_extensions` when
   auto-detection finds no source patterns.
 - `setup-docker.bat --no-cache` builds the image without the Docker build cache.
+- Indexing writes structured events: `index_run` once per project (files matched, processed,
+  skipped and failed, chunks, duration, and an outcome of `ok`, `cancelled`, `rejected` or
+  `error`), `index_file_failure` once per file that could not be indexed, and `index_prune` once
+  per `--prune`. `get_metrics` counts them in a new `indexing` section. The existing stderr lines
+  are unchanged.
 - Every event carries `run_id` (one random id per process run), `component` (`server` or
   `indexer`) and `version`. `rag-mcp get_metrics` counts processes by `run_id`, so a Docker
   deployment, where every process is PID 1, no longer reports one process for any number of
