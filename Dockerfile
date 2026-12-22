@@ -39,9 +39,6 @@ ENV UV_PROJECT_ENVIRONMENT=/opt/venv \
 COPY pyproject.toml uv.lock ./
 RUN uv sync --locked --no-install-project --no-cache
 
-# Remove test/dev packages — they must not reach the runtime image.
-RUN pip uninstall -y pytest pytest-asyncio hypothesis 2>/dev/null || true
-
 # Pre-download and cache the embedding + reranker models inside the image.
 RUN python -c "from sentence_transformers import SentenceTransformer; SentenceTransformer('${EMBED_MODEL}')" \
  && python -c "from sentence_transformers import CrossEncoder; CrossEncoder('${RERANK_MODEL}')"
@@ -82,4 +79,6 @@ VOLUME ["/app/data", "/projects"]
 EXPOSE 8000
 
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
-CMD ["python", "server.py"]
+# --no-reindex, like docker-compose.yml and the mcp.json that setup-docker
+# writes: indexing is the indexer service's job, not every server start's.
+CMD ["python", "server.py", "--no-reindex"]

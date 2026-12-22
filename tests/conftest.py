@@ -15,6 +15,40 @@ def pytest_sessionstart(session: pytest.Session) -> None:
         raise pytest.UsageError(f"Invalid JSON case packs detected:\n{details}")
 
 
+DOCKER_SKIP_REASON = "requires a Docker daemon; none available (docker version failed)"
+_docker_answers: bool | None = None
+
+
+def docker_available() -> bool:
+    """True when ``docker version`` exits 0. Probed once per session."""
+    global _docker_answers
+    if _docker_answers is None:
+        import shutil
+        import subprocess
+
+        if shutil.which("docker") is None:
+            _docker_answers = False
+        else:
+            try:
+                _docker_answers = subprocess.run(
+                    ["docker", "version"], capture_output=True, timeout=60
+                ).returncode == 0
+            except (OSError, subprocess.TimeoutExpired):
+                _docker_answers = False
+    return _docker_answers
+
+
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    """Skip ``docker``-marked tests when no daemon answers (spec
+    docker-deploy-hardening R23.18, R23.19). The probe runs only when such a
+    test was collected."""
+    marked = [item for item in items if item.get_closest_marker("docker")]
+    if marked and not docker_available():
+        skip = pytest.mark.skip(reason=DOCKER_SKIP_REASON)
+        for item in marked:
+            item.add_marker(skip)
+
+
 @pytest.fixture(autouse=True)
 def _observability_stderr_on(monkeypatch):
     """Many tests read the JSON events from stderr right after emitting them.

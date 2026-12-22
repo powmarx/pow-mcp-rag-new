@@ -149,8 +149,6 @@ def _docker(*args: str) -> subprocess.CompletedProcess:
 
 @pytest.mark.docker
 def test_no_cuda_packages_in_image():
-    if shutil.which("docker") is None or _docker("version", "--format", "{{.Server.Version}}").returncode != 0:
-        pytest.skip("no Docker daemon is reachable")
     if _docker("image", "inspect", _IMAGE).returncode != 0:
         pytest.skip(f"the image {_IMAGE} is not built (set RAG_MCP_IMAGE to test another one)")
     script = (

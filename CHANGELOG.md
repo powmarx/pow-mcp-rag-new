@@ -127,6 +127,9 @@ Changes since 1.2.1 (2026-08-13).
 
 ### Fixed
 
+- The Docker image starts the server with `--no-reindex`, like `docker-compose.yml` and the
+  `mcp.json` that `setup-docker` writes. A plain `docker run` of the image no longer reindexes
+  every project on each start.
 - `find_function` and `search_code` no longer repeat an error text (unknown project, empty query)
   inside their answer. They return it once, as an error.
 - `search_code` and `find_function` no longer drop half of the answer when a result chunk
