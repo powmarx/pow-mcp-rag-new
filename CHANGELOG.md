@@ -60,6 +60,9 @@ Changes since 1.2.1 (2026-08-13).
   `index_extensions` if you need them.
 - Reranker scores are mapped to the 0 to 1 range with a sigmoid. They used to be raw model
   logits.
+- Tool-call events cut every text parameter to 500 characters, in `params` and in `message`.
+  `query` is still cut to 100. Before, only `query` was cut, so a long path or pattern was
+  written in full to stderr and to the event file.
 - Tool calls are logged on stderr as JSON lines instead of the free-text
   `[tool] name(params) -> N results in Xms` lines. Anything that parsed those lines must read
   the JSON fields instead.

@@ -116,6 +116,9 @@ _STDERR_OFF_VALUES = frozenset({"0", "false", "no", "off"})
 # Queries are user-supplied free text; cap what we persist (same limit the old
 # free-text line used).
 MAX_QUERY_CHARS = 100
+# Every other text parameter of a tool call (paths, patterns, names), plan
+# item P1-3. A caller can paste anything into them.
+MAX_PARAM_CHARS = 500
 # Exception messages can embed whole inputs (e.g. tokenizer errors); cap them.
 MAX_ERROR_CHARS = 500
 # Traceback of an exception that escaped a tool body (``write_traceback``).
@@ -544,10 +547,17 @@ def _truncate(text: str, limit: int) -> str:
 
 
 def _sanitize_params(params: dict[str, Any]) -> dict[str, Any]:
+    """Cut text values: ``query`` to 100 characters, every other text value
+    (``str`` or a path) to 500, with "..." appended (plan item P1-3). Other
+    values are kept as received. ``message`` is built from the result."""
     out: dict[str, Any] = {}
     for key, value in params.items():
-        if key == "query" and isinstance(value, str) and len(value) > MAX_QUERY_CHARS:
-            value = value[:MAX_QUERY_CHARS] + "..."
+        if isinstance(value, os.PathLike):
+            value = os.fspath(value)
+        if isinstance(value, str):
+            limit = MAX_QUERY_CHARS if key == "query" else MAX_PARAM_CHARS
+            if len(value) > limit:
+                value = value[:limit] + "..."
         out[key] = value
     return out
 

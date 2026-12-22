@@ -103,7 +103,7 @@ their own name: `get_metrics` (deliberately not logged, see below), and `search_
 | Field | Type | Meaning |
 |---|---|---|
 | `tool` | string | Tool name, e.g. `search_docs` |
-| `params` | object | The parameters the tool received, **as received** (before trimming or clamping — a `top_k` of `500` is logged as `500` even though the tool clamps it to 20). `query` is truncated to 100 characters (`"..."` appended). |
+| `params` | object | The parameters the tool received, **as received** (before trimming or clamping — a `top_k` of `500` is logged as `500` even though the tool clamps it to 20), except for length: `query` is cut to 100 characters and every other text value to 500 characters, with `"..."` appended. |
 | `duration_ms` | float | Time from the tool's start to its return, one decimal, never below `0.0`. Measured with a monotonic clock, so an NTP correction or a manual clock change cannot make it negative or inflate it. Whether time the machine spends suspended is included depends on the platform |
 | `result_count` | int | Results / chunks / files the tool reported (meaning is tool-specific, e.g. hits for a search, chunks for `add_file`). Always `0` when `outcome` is `error`. Two tools under-report: `compare_projects` always reports `0` (its hits are in the two nested `search_docs` events), and an `index_log_file` run that is cancelled mid-file reports only the chunks of files that *completed* — the cancelled file's stored chunks appear in the result text but not in the count. |
 | `outcome` | string | `ok` — the tool returned an answer (possibly an empty one); `error` — the tool returned an error text to the client (invalid input, unknown project, ChromaDB call failed, …), or an exception escaped the tool body (see `error_type`) |
@@ -450,8 +450,8 @@ Replay rules:
 
 ## Privacy, retention, limitations
 
-- **What is persisted.** Tool parameters (`query` truncated to 100 chars, project names, file
-  paths as passed to the tool), tool error texts (`error`, truncated to 500 chars — they repeat
+- **What is persisted.** Tool parameters (`query` cut to 100 characters, every other text value,
+  such as project names, file paths and patterns, cut to 500 characters), tool error texts (`error`, truncated to 500 chars — they repeat
   the project/file names already in `params`, nothing more), embedding error messages (truncated
   to 500 chars), collection names, timings. Never document content, never query embeddings, and `embed_failure` carries no
   file/project/query context at all. Treat the file like any other application log: it lives

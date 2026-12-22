@@ -108,13 +108,29 @@ def test_duration_is_measured_from_start_time(capsys):
     assert rec["duration_ms"] < 5000.0
 
 
-def test_query_is_truncated_to_100_chars_other_params_untouched(capsys):
+def test_query_is_cut_to_100_chars_and_other_text_to_500(capsys):
     long_query = "x" * 250
-    log_tool_call("search_docs", {"query": long_query, "project": "y" * 250}, time.time(), 0)
+    long_pattern = "p" * 600
+    log_tool_call(
+        "add_pattern",
+        {"query": long_query, "project": "y" * 250, "pattern": long_pattern, "top_k": 10**9},
+        time.time(),
+        0,
+    )
     rec = _stderr_json_lines(capsys)[0]
     assert rec["params"]["query"] == "x" * 100 + "..."
     assert rec["params"]["project"] == "y" * 250
-    assert long_query not in rec["message"]
+    assert rec["params"]["pattern"] == "p" * 500 + "..."
+    assert rec["params"]["top_k"] == 10**9
+    assert long_query not in rec["message"] and long_pattern not in rec["message"]
+    assert len(rec["message"]) < 1000
+
+
+def test_a_long_path_parameter_is_cut_too(capsys):
+    folder = Path("d" * 700)
+    log_tool_call("add_folder", {"folder_path": folder}, time.time(), 0)
+    rec = _stderr_json_lines(capsys)[0]
+    assert rec["params"]["folder_path"] == "d" * 500 + "..."
 
 
 def test_non_json_serializable_param_does_not_break_the_call(capsys):
