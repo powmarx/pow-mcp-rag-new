@@ -20,6 +20,7 @@ ENTRY_POINTS = ["server.py", "indexer.py", "src/rag_mcp/_server.py", "src/rag_mc
 @pytest.fixture(autouse=True)
 def _clean(monkeypatch):
     monkeypatch.delenv(observability.ENV_LOG_PATH, raising=False)
+    monkeypatch.setattr(observability, "_component", None)  # restored after the test
     yield
     observability.configure(None)
 
@@ -29,7 +30,7 @@ def _config(storage_path):
 
 
 def test_it_points_the_file_sink_next_to_the_data_and_returns_the_path(tmp_path):
-    path = observability.configure_from_config(_config(tmp_path))
+    path = observability.configure_from_config(_config(tmp_path), "server")
     assert path == tmp_path / "observability" / "events.jsonl"
     assert observability.resolve_log_path() == path
 
@@ -37,7 +38,7 @@ def test_it_points_the_file_sink_next_to_the_data_and_returns_the_path(tmp_path)
 def test_the_environment_override_still_wins(tmp_path, monkeypatch):
     override = tmp_path / "elsewhere.jsonl"
     monkeypatch.setenv(observability.ENV_LOG_PATH, str(override))
-    assert observability.configure_from_config(_config(tmp_path / "data")) == override
+    assert observability.configure_from_config(_config(tmp_path / "data"), "indexer") == override
 
 
 def _attribute_calls(tree: ast.AST, owner: str, name: str) -> int:

@@ -38,6 +38,10 @@ Changes since 1.2.1 (2026-08-13).
 - `rag-mcp index --add-project` falls back to the configured `index_extensions` when
   auto-detection finds no source patterns.
 - `setup-docker.bat --no-cache` builds the image without the Docker build cache.
+- Every event carries `run_id` (one random id per process run), `component` (`server` or
+  `indexer`) and `version`. `rag-mcp get_metrics` counts processes by `run_id`, so a Docker
+  deployment, where every process is PID 1, no longer reports one process for any number of
+  restarts. The `get_metrics` tool shows the `run_id` of the running server.
 - Each collection records the embedding model that produced its vectors (model id, vector
   dimension and query instruction) in its metadata, under `rag:` keys. New collections get this
   stamp when they are created. A collection indexed by an older version gets it on its next

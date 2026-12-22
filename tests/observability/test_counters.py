@@ -56,7 +56,7 @@ def _backfill(collection="rag_logs", checked=5, missing=3, updated=3):
 def test_fresh_snapshot_is_zeroed_with_documented_shape():
     snap = observability.get_metrics_snapshot()
     assert snap["source"] == "live"
-    assert set(snap["process"]) == {"pid", "started_at", "uptime_seconds", "stderr_dropped_events"}
+    assert set(snap["process"]) == {"pid", "run_id", "started_at", "uptime_seconds", "stderr_dropped_events"}
     assert SECTIONS <= snap.keys()
     assert snap["tool_calls"] == {"total": 0, "errors": 0, "unhandled": 0, "degraded": 0, "by_tool": {}}
     assert snap["search_degraded"] == {"total": 0, "by_stage": {}, "by_reason": {}}

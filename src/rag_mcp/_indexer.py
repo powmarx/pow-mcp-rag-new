@@ -91,7 +91,7 @@ def _run_inline() -> None:
     # Structured events (embed failures) go to stderr + the same JSONL file
     # the server uses: <storage.path>/observability/events.jsonl.
     from rag_mcp import observability
-    observability.configure_from_config(config)
+    observability.configure_from_config(config, "indexer")
 
     # --- --list-projects: read-only, reuses the list_projects MCP tool ---
     if args.list_projects:

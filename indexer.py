@@ -49,7 +49,7 @@ console = Console(highlight=False, force_terminal=False)
 def _configure_event_log(config) -> None:
     """Structured events (embed failures) go to stderr + the same JSONL file
     the server uses: <storage.path>/observability/events.jsonl."""
-    observability.configure_from_config(config)
+    observability.configure_from_config(config, "indexer")
 
 
 def main():

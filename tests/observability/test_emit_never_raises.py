@@ -332,8 +332,11 @@ def test_unserialisable_params_stay_an_object(params, expected, log_file, capsys
         assert rec["event"] == "tool_call" and rec["tool"] == "a"
         assert rec["result_count"] == 2 and rec["outcome"] == "ok"
         assert isinstance(rec["duration_ms"], float)
-        assert set(rec) == {"ts", "level", "event", "pid", "message", "tool", "params",
-                            "duration_ms", "result_count", "outcome"}
+        # version: present when the package is installed. component: only
+        # after an entry point called configure_from_config().
+        assert set(rec) - {"version", "component"} == {
+            "ts", "level", "event", "pid", "run_id", "message", "tool", "params",
+            "duration_ms", "result_count", "outcome"}
     assert _file_records(log_file) == recs
     assert _tool_calls_total() == 2
 

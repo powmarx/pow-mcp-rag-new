@@ -87,7 +87,10 @@ Every record carries the same **envelope**:
 | `ts` | string | UTC timestamp, ISO 8601 with milliseconds: `2026-04-28T05:10:00.123Z` |
 | `level` | string | `INFO`, `WARNING` or `ERROR` |
 | `event` | string | Event type: `tool_call`, `search_degraded`, `embed_failure` or `log_epoch_backfill` |
-| `pid` | int | OS process id — the server and the indexer are separate processes writing to the same file |
+| `pid` | int | OS process id. In Docker every process is PID 1, so `run_id` tells runs apart |
+| `run_id` | string | Random 8-hex id of the process run, the same in every event of one process. The server and the indexer are separate runs writing to the same file. `rag-mcp get_metrics` counts processes by it |
+| `component` | string | `server` or `indexer`, the entry point that wrote the event. Absent for events written outside them, for example by a test |
+| `version` | string | `pow-rag-mcp` version of the process. Absent when the package metadata is not installed |
 | `message` | string | Human-readable one-line summary. Kept so `grep`/`tail` on stderr still reads naturally. |
 
 Event-specific fields follow the envelope. Fields of other event types never appear.
@@ -277,7 +280,7 @@ There are two ways to read them, and they answer different questions:
 | Scope | This server process, since it started | Everything in the file: server *and* indexer runs, across restarts |
 | Needs | A running server (it *is* the server) | Only the file — works when no server is running |
 | Misses | Anything from other processes (e.g. an `rag-mcp index` embedding failure) | Anything not written to the file (file sink disabled/unwritable) |
-| Extra block | `process` — `pid`, `started_at`, `uptime_seconds`, `stderr_dropped_events` | `file` — `path`, `exists`, `lines_total`, `lines_parsed`, `lines_skipped`, `first_ts`, `last_ts`, `process_count` |
+| Extra block | `process` — `pid`, `run_id`, `started_at`, `uptime_seconds`, `stderr_dropped_events` | `file` — `path`, `exists`, `lines_total`, `lines_parsed`, `lines_skipped`, `first_ts`, `last_ts`, `process_count` (distinct `run_id` values, and distinct `pid` values for records written before `run_id` existed) |
 | `source` value | `"live"` | `"jsonl_replay"` |
 
 Both produce the same `tool_calls` / `embed_failures` / `log_epoch_backfills` sections with
@@ -298,6 +301,7 @@ embedding failures since the server started?".
   "source": "live",
   "process": {
     "pid": 2550,
+    "run_id": "3f9c2a1b",
     "started_at": "2026-10-31T22:13:31Z",
     "uptime_seconds": 812.4,
     "stderr_dropped_events": 0

@@ -96,6 +96,7 @@ import functools
 import json
 import math
 import os
+import secrets
 import queue
 import sys
 import threading
@@ -126,6 +127,10 @@ MAX_ERROR_CHARS = 500
 MAX_TRACEBACK_CHARS = 4000
 
 _configured_path: Path | None = None
+# Which entry point configured this process: "server" or "indexer" (plan
+# item P1-4). None until configure_from_config() runs.
+_component: str | None = None
+COMPONENTS = ("server", "indexer")
 _file_lock = threading.Lock()
 # Failure kinds already reported by ``_warn_once`` ("file", "stderr",
 # "counters", "counters-rejected", "serialise", "traceback", "event:<helper>").
@@ -149,16 +154,48 @@ def configure(log_path: str | Path | None) -> None:
         _warned.clear()
 
 
-def configure_from_config(config: Any) -> Path | None:
+def configure_from_config(config: Any, component: str) -> Path | None:
     """Configure the file sink of an entry point from its loaded ``AppConfig``
     and return the effective path (plan item P3-4).
 
     The one call that ``server.py``, ``_server.py``, ``indexer.py`` and
     ``_indexer.py`` make, so a setting added later is read in one place.
     ``config.storage.path`` must already be resolved by the caller.
+    ``component`` (``server`` or ``indexer``) goes into every event (P1-4).
     """
+    global _component
+    if component not in COMPONENTS:
+        raise ValueError(f"component must be one of {COMPONENTS}, got {component!r}")
+    _component = component
     configure(default_log_path(config.storage.path))
     return resolve_log_path()
+
+
+# One id per process run (plan item P1-4). In Docker every process is PID 1,
+# and PIDs are reused over time, so the pid alone cannot tell two runs apart.
+# Regenerated after a fork, where the child gets a new pid.
+_run: tuple[int, str] | None = None
+
+
+def run_id() -> str:
+    """Random 8-hex id of this process run."""
+    global _run
+    pid = os.getpid()
+    if _run is None or _run[0] != pid:
+        _run = (pid, secrets.token_hex(4))
+    return _run[1]
+
+
+def _package_version() -> str | None:
+    try:
+        from importlib.metadata import version
+
+        return version("pow-rag-mcp")
+    except Exception:
+        return None
+
+
+_VERSION = _package_version()
 
 
 def default_log_path(storage_path: str | Path) -> Path:
@@ -514,8 +551,13 @@ def emit(event: str, message: str, level: str = "INFO", **fields: Any) -> dict[s
         "level": level,
         "event": event,
         "pid": os.getpid(),
-        "message": message,
+        "run_id": run_id(),
     }
+    if _component is not None:
+        record["component"] = _component
+    if _VERSION is not None:
+        record["version"] = _VERSION
+    record["message"] = message
     record.update(fields)
     try:
         if not _counters.ingest(record) and event in _COUNTED_EVENTS:
@@ -1021,6 +1063,7 @@ def get_metrics_snapshot() -> dict[str, Any]:
         "source": "live",
         "process": {
             "pid": os.getpid(),
+            "run_id": run_id(),
             "started_at": datetime.fromtimestamp(_PROCESS_STARTED_AT, timezone.utc)
             .strftime("%Y-%m-%dT%H:%M:%SZ"),
             "uptime_seconds": round(time.perf_counter() - _PROCESS_STARTED_PERF, 1),
@@ -1047,7 +1090,8 @@ def aggregate_events_from_log(path: str | Path) -> dict[str, Any]:
     lines_total = lines_parsed = lines_skipped = 0
     first_ts: str | None = None
     last_ts: str | None = None
-    pids: set[int] = set()
+    # A run is its run_id. Records written before run_id existed count by pid.
+    runs: set[tuple[str, Any]] = set()
 
     if path.exists():
         with open(path, "r", encoding="utf-8", errors="replace") as fh:
@@ -1075,8 +1119,11 @@ def aggregate_events_from_log(path: str | Path) -> dict[str, Any]:
                 if isinstance(ts, str):
                     first_ts = first_ts or ts
                     last_ts = ts
-                if isinstance(record.get("pid"), int):
-                    pids.add(record["pid"])
+                rid = record.get("run_id")
+                if isinstance(rid, str) and rid:
+                    runs.add(("run", rid))
+                elif isinstance(record.get("pid"), int):
+                    runs.add(("pid", record["pid"]))
 
     return {
         "source": "jsonl_replay",
@@ -1088,7 +1135,7 @@ def aggregate_events_from_log(path: str | Path) -> dict[str, Any]:
             "lines_skipped": lines_skipped,
             "first_ts": first_ts,
             "last_ts": last_ts,
-            "process_count": len(pids),
+            "process_count": len(runs),
         },
         **counters.snapshot(),
     }
@@ -1111,7 +1158,10 @@ def format_metrics_text(snapshot: dict[str, Any]) -> str:
             out.append(f"Span      : {span}")
     else:
         p = snapshot["process"]
-        out.append(f"Process   : pid {p['pid']}, started {p['started_at']}, up {p['uptime_seconds']}s (live counters)")
+        out.append(
+            f"Process   : pid {p['pid']}, run {p['run_id']}, started {p['started_at']}, "
+            f"up {p['uptime_seconds']}s (live counters)"
+        )
 
     tc = snapshot["tool_calls"]
     out.append("")
