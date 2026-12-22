@@ -65,8 +65,17 @@ Changes since 1.2.1 (2026-08-13).
   the JSON fields instead.
 - The chunker never splits a fenced code block that fits in `chunk_size`, and keeps Markdown
   (`#`) and underlined (RST and plain-text) headings with their section.
-- `sentence-transformers` is capped below 6. Version 6.0 is a new major release and has not been
-  tested with this project.
+- `sentence-transformers` must be at least 5.6.1 and below 6. 5.6.1 is the oldest version checked
+  for how the server turns off model-declared prompts, and 6.0 is a new major release that has not
+  been tested with this project. `transformers` (`>=4.41.0,<6`) and `torch` (`>=2.0.0,<3`) are now
+  declared as direct dependencies.
+- The Docker image installs the exact versions pinned in `uv.lock`, with the CPU build of `torch`,
+  so two builds of the same commit install the same packages. The build fails when `uv.lock` is
+  missing or does not match `pyproject.toml`.
+- `requirements.txt` is now generated from `uv.lock` and lists exact versions. `setup.bat` and
+  `setup.sh` install it with the PyTorch CPU index added, so they install the CPU build of
+  `torch`. Before, they installed the newest versions in range, and on Linux the CUDA build of
+  `torch` with its `nvidia-*` packages.
 - Search tools report the collections they could not search. When every targeted collection
   fails, the tool answers `Error: <tool> failed for all collections.` with one line per
   collection, instead of `No results found` or `No indexed collections found`. When only some

@@ -11,6 +11,8 @@ structural pattern behind them.
 > identical copies of `config.template.yaml`, `server_info.json` and `detection_rules.json`).
 > **T2** is fixed: the templates omit `query_instruction`, and an absent key takes the prompt
 > table value for the configured model id (`src/rag_mcp/model_prompts.py`).
+> **R1/R2** are fixed: the Dockerfile installs from `uv.lock` with `uv sync --locked`, `torch` is
+> locked from the PyTorch CPU index, and `requirements.txt` is exported from the lock.
 > The rest of the document is unchanged and describes the repository as analysed.
 
 ---

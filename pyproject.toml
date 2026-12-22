@@ -20,7 +20,11 @@ classifiers = [
 
 dependencies = [
     "chromadb>=1.5,<2.0",
-    "sentence-transformers>=2.2.2,<6",
+    # 5.6.1 is the oldest version checked for encode(prompt="") (spec
+    # docker-deploy-hardening R14.12). 6.0 is a new major release, not tested.
+    "sentence-transformers>=5.6.1,<6",
+    "transformers>=4.41.0,<6",
+    "torch>=2.0.0,<3",
     "mcp[cli]>=1.0.0,<2.0.0",
     "pyyaml>=6.0",
     "rich>=13.0.0",
@@ -41,6 +45,18 @@ dev = [
     "hypothesis>=6.82.0",
     "pytest-randomly==4.1.0",
 ]
+
+# uv only (pip and uvx ignore it): uv.lock pins torch from the PyTorch CPU
+# index, so the Docker image and setup.bat/setup.sh get no CUDA packages.
+# After editing the dependencies: uv lock, then
+# uv export --frozen --no-hashes --no-emit-project -o requirements.txt
+[tool.uv.sources]
+torch = { index = "pytorch-cpu" }
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
 
 [project.scripts]
 rag-mcp = "rag_mcp.cli:main"

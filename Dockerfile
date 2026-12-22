@@ -1,10 +1,11 @@
 #
 # Multi-stage build for rag-mcp MCP server.
 #
-# Stage 1 (builder): installs all deps including build tools, downloads the
-#   embedding model, then strips test/dev packages from the site-packages.
-# Stage 2 (runtime): copies only the cleaned site-packages + app code into a
-#   fresh slim image — no pip, no compilers, no test deps.
+# Stage 1 (builder): installs the exact versions pinned in uv.lock into
+#   /opt/venv (CPU torch, no dev extras), then downloads the embedding and
+#   reranker models.
+# Stage 2 (runtime): copies /opt/venv, the model cache and the app code into a
+#   fresh slim image — no uv, no compilers, no test deps.
 #
 #   Build:  docker build -t wsl --update rag-mcp-new-pip:latest .
 #   Index:  docker compose run --rm indexer
@@ -26,10 +27,17 @@ ENV PYTHONUNBUFFERED=1 \
 
 WORKDIR /build
 
-# Install runtime requirements (CPU-only Torch first to avoid the CUDA build).
-COPY requirements.txt ./
-RUN pip install --index-url https://download.pytorch.org/whl/cpu torch \
- && pip install -r requirements.txt
+# Install the versions pinned in uv.lock, and nothing else (spec
+# docker-deploy-hardening Requirement 14). --locked fails the build when
+# uv.lock is missing or does not match pyproject.toml. torch comes from the
+# PyTorch CPU index, as the lock records it.
+COPY --from=ghcr.io/astral-sh/uv:0.11.32 /uv /usr/local/bin/uv
+ENV UV_PROJECT_ENVIRONMENT=/opt/venv \
+    UV_PYTHON_DOWNLOADS=never \
+    UV_LINK_MODE=copy \
+    PATH=/opt/venv/bin:$PATH
+COPY pyproject.toml uv.lock ./
+RUN uv sync --locked --no-install-project --no-cache
 
 # Remove test/dev packages — they must not reach the runtime image.
 RUN pip uninstall -y pytest pytest-asyncio hypothesis 2>/dev/null || true
@@ -44,6 +52,7 @@ RUN python -c "from sentence_transformers import SentenceTransformer; SentenceTr
 FROM python:3.13-slim AS runtime
 
 ENV PYTHONUNBUFFERED=1 \
+    PATH=/opt/venv/bin:$PATH \
     HF_HOME=/opt/hf-cache \
     HF_HUB_OFFLINE=1 \
     TRANSFORMERS_OFFLINE=1 \
@@ -53,9 +62,9 @@ ENV PYTHONUNBUFFERED=1 \
 
 WORKDIR /app
 
-# Copy the cleaned Python site-packages from builder.
-COPY --from=builder /usr/local/lib/python3.13/site-packages /usr/local/lib/python3.13/site-packages
-COPY --from=builder /usr/local/bin /usr/local/bin
+# Copy the locked virtual environment from builder. Both stages use
+# python:3.13-slim, so its interpreter link resolves here.
+COPY --from=builder /opt/venv /opt/venv
 
 # Copy baked HF model cache.
 COPY --from=builder /opt/hf-cache /opt/hf-cache

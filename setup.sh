@@ -38,7 +38,9 @@ if [ ! -x "$SCRIPT_DIR/.venv/bin/python" ]; then
 fi
 
 echo "[2/5] Installing dependencies..."
-"$SCRIPT_DIR/.venv/bin/python" -m pip install -r "$SCRIPT_DIR/requirements.txt" --quiet
+# requirements.txt is exported from uv.lock. torch is pinned to its CPU build,
+# which is only on the PyTorch CPU index.
+"$SCRIPT_DIR/.venv/bin/python" -m pip install -r "$SCRIPT_DIR/requirements.txt" --extra-index-url https://download.pytorch.org/whl/cpu --quiet
 
 # Create config.yaml from template if it doesn't exist
 if [ ! -f "$SCRIPT_DIR/config/config.yaml" ]; then

@@ -31,7 +31,9 @@ if errorlevel 1 (
 )
 
 echo [2/5] Installing dependencies...
-"%~dp0.venv\Scripts\pip.exe" install -r "%~dp0requirements.txt" --quiet
+REM requirements.txt is exported from uv.lock. torch is pinned to its CPU build,
+REM which is only on the PyTorch CPU index.
+"%~dp0.venv\Scripts\pip.exe" install -r "%~dp0requirements.txt" --extra-index-url https://download.pytorch.org/whl/cpu --quiet
 if errorlevel 1 (
     echo ERROR: Failed to install dependencies.
     pause

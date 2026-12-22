@@ -122,7 +122,7 @@ pow-mcp-rag-new/
 ├── pyproject.toml         # Phase 2: pip package definition (rag-mcp); package-data bundles src/rag_mcp/data/*
 ├── MANIFEST.in            # Phase 2: includes config/*.yaml, *.json in the sdist (source distribution)
 ├── packages/              # Local PyPI index storage for pypiserver (gitignored) — setup-pypi.bat output
-├── requirements.txt       # Runtime dependencies (Docker + pip installs)
+├── requirements.txt       # Exact pins exported from uv.lock (setup.bat / setup.sh)
 ├── requirements-dev.txt   # Adds pytest, pytest-asyncio, hypothesis
 ├── pytest.ini             # Pytest configuration
 ├── config/

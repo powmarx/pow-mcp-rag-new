@@ -21,6 +21,18 @@ jobs:
       - name: Install project with dev dependencies
         run: python -m pip install -e ".[dev]"
 
+      # uv.lock pins the Docker image and requirements.txt (spec
+      # docker-deploy-hardening Requirement 14). The tests above install the
+      # pyproject.toml ranges, which is what pip and uvx users receive.
+      - name: Install uv
+        run: python -m pip install "uv==0.11.32"
+
+      - name: Check that uv.lock matches pyproject.toml
+        run: uv lock --check
+
+      - name: Check uv.lock against every constraint, and requirements.txt against a fresh export
+        run: python scripts/check_lock.py
+
       - name: Run test suite
         run: pytest
 
