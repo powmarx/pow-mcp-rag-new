@@ -50,7 +50,7 @@ from mcp.server.fastmcp import FastMCP
 from rag_mcp import observability
 from rag_mcp.chroma_store import ChromaStore
 from rag_mcp.collection_stamp import StampGuardError, identity_of
-from rag_mcp.config_loader import ConfigLoader
+from rag_mcp.config_loader import ConfigLoader, reranker_not_configured_warning
 from rag_mcp.embedding_generator import EmbeddingGenerator
 from rag_mcp.reranker import Reranker
 from rag_mcp.tools import ToolContext, register_all_tools
@@ -125,11 +125,12 @@ embedding_gen = EmbeddingGenerator(config.embedding.model, config.embedding.quer
 print(f"[startup] Embedding model configured: {config.embedding.model} (lazy load)", file=sys.stderr)
 
 # Initialize reranker (lazy - loaded on first search). None if disabled in config.
-reranker = Reranker(config.reranker.model) if config.reranker.enabled else None
+reranker = Reranker(config.reranker.model) if config.reranker.active else None
 if reranker:
     print(f"[startup] Reranker configured: {config.reranker.model} (lazy load)", file=sys.stderr)
 else:
-    print("[startup] Reranker disabled", file=sys.stderr)
+    _rerank_warning = reranker_not_configured_warning(config, CONFIG_PATH)
+    print(f"[warning] {_rerank_warning}" if _rerank_warning else "[startup] Reranker disabled", file=sys.stderr)
 
 # Connect to ChromaDB
 try:

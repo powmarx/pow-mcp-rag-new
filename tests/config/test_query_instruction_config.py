@@ -22,7 +22,7 @@ def _config(tmp_path: Path, value=_ABSENT) -> Path:
         embedding["query_instruction"] = value
     path = tmp_path / "config.yaml"
     path.write_text(
-        yaml.safe_dump({"embedding": embedding, "storage": {"path": str(tmp_path / "data")}, "projects": []}),
+        yaml.safe_dump({"embedding": embedding, "reranker": {"enabled": False}, "storage": {"path": str(tmp_path / "data")}, "projects": []}),
         encoding="utf-8",
     )
     return path

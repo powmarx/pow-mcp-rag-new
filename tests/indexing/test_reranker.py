@@ -35,10 +35,11 @@ from rag_mcp.config_loader import (
 # ---------------------------------------------------------------------------
 
 def test_reranker_config_defaults():
-    """RerankerConfig should default to enabled with the ms-marco cross-encoder."""
+    """RerankerConfig defaults to enabled and names no model, so it is not
+    active until config.yaml names one (spec docker-deploy-hardening R19.2)."""
     cfg = RerankerConfig()
     assert cfg.enabled is True
-    assert cfg.model == "cross-encoder/ms-marco-MiniLM-L-6-v2"
+    assert cfg.model is None
     assert cfg.overfetch_factor == 4
 
 
@@ -73,7 +74,8 @@ projects: []
 
 
 def test_reranker_config_defaults_when_section_missing():
-    """Config without a reranker: section should fall back to RerankerConfig defaults."""
+    """Without a reranker: section the config loads with no reranker model,
+    so no reranker is built (spec R19.2). The server warns at startup."""
     content = """
 embedding:
   model: "BAAI/bge-small-en-v1.5"
@@ -92,7 +94,7 @@ projects: []
     try:
         config = ConfigLoader(path).load()
         assert config.reranker.enabled is True
-        assert config.reranker.model == "cross-encoder/ms-marco-MiniLM-L-6-v2"
+        assert config.reranker.model is None and not config.reranker.active
     finally:
         path.unlink()
 

@@ -14,6 +14,7 @@ from typing import Any
 
 import yaml
 
+from rag_mcp.model_defaults import RECOMMENDED_EMBEDDING_MODEL, RECOMMENDED_RERANKER_MODEL
 from rag_mcp.log.parsing.config_models import (
     LogPatternConfig,
     LogSettings,
@@ -113,13 +114,17 @@ class ConfigValueError(ValueError):
 
 
 MAX_QUERY_INSTRUCTION_CHARS = 512
+MAX_MODEL_ID_CHARS = 200
 
 
 @dataclass
 class EmbeddingConfig:
     """Embedding model configuration."""
 
-    model: str = "BAAI/bge-small-en-v1.5"
+    # Required in config.yaml: no value is filled in when the key is missing
+    # (spec docker-deploy-hardening R19.2). model_defaults.py holds the
+    # recommended id that the templates write.
+    model: str
     # Prefix prepended to queries only (documents are not prefixed). None
     # means the key is absent or null in config.yaml: EmbeddingGenerator then
     # takes the prompt table value for the model id (model_prompts.py). A
@@ -140,8 +145,28 @@ class RerankerConfig:
     """
 
     enabled: bool = True
-    model: str = "cross-encoder/ms-marco-MiniLM-L-6-v2"
+    # None when config.yaml names no reranker model. The reranker is then not
+    # used, and the server warns at startup (reranker_not_configured_warning).
+    # No model id is filled in (spec R19.2).
+    model: str | None = None
     overfetch_factor: int = 4
+
+    @property
+    def active(self) -> bool:
+        """Enabled and naming a model: the server builds a reranker."""
+        return bool(self.enabled) and self.model is not None
+
+
+def reranker_not_configured_warning(config: "AppConfig", config_path: str | Path) -> str | None:
+    """The startup warning when the reranker is enabled but names no model,
+    else None. Search then keeps the vector-search order."""
+    if not config.reranker.enabled or config.reranker.model is not None:
+        return None
+    return (
+        f"reranker.model is not set in {Path(config_path).as_posix()}, so search results are not "
+        f"reranked. Add the reranker model, for example:  reranker: {{model: {RECOMMENDED_RERANKER_MODEL}}}, "
+        f"or set reranker.enabled: false to turn this warning off."
+    )
 
 
 @dataclass
@@ -226,6 +251,29 @@ class ConfigLoader:
         expanded_path = Path(expanded).expanduser()
         return str(expanded_path.resolve())
 
+    def _parse_model_id(self, section_raw: dict[str, Any], section: str, required: bool) -> str | None:
+        """The model id as written. An absent or null key or section is an
+        error when ``required`` (the embedding model) and None otherwise (the
+        reranker), and no id is filled in (R19.2). An empty value, one with
+        whitespace or one over 200 characters is rejected (R19.8)."""
+        value = section_raw.get("model")
+        key = f"{section}.model"
+        if value is None:
+            if not required:
+                return None
+            raise ConfigValueError(
+                f"embedding.model is not set in {self._shown_path()}. Add the embedding model, "
+                f"for example:  embedding: {{model: {RECOMMENDED_EMBEDDING_MODEL}}}"
+            )
+        if not isinstance(value, str):
+            raise ConfigValueError(f"{key} must be a string, got {type(value).__name__}: {value!r}")
+        if not value or len(value) > MAX_MODEL_ID_CHARS or any(ch.isspace() for ch in value):
+            raise ConfigValueError(
+                f"{key} must be a model id of 1 to {MAX_MODEL_ID_CHARS} characters with no "
+                f"whitespace, got {value!r}"
+            )
+        return value
+
     @staticmethod
     def _parse_query_instruction(embedding_raw: dict[str, Any]) -> str | None:
         """None for an absent or null key, the string verbatim otherwise
@@ -245,12 +293,15 @@ class ConfigLoader:
             )
         return value
 
+    def _shown_path(self) -> str:
+        return Path(self.config_path).as_posix()
+
     def _parse_config(self, raw: dict[str, Any]) -> AppConfig:
         """Parse raw YAML dict into typed AppConfig."""
         # Embedding config
-        embedding_raw = raw.get("embedding", {})
+        embedding_raw = raw.get("embedding") or {}
         embedding = EmbeddingConfig(
-            model=embedding_raw.get("model", EmbeddingConfig.model),
+            model=self._parse_model_id(embedding_raw, "embedding", required=True),
             query_instruction=self._parse_query_instruction(embedding_raw),
         )
 
@@ -275,10 +326,10 @@ class ConfigLoader:
         )
 
         # Reranker config
-        reranker_raw = raw.get("reranker", {})
+        reranker_raw = raw.get("reranker") or {}
         reranker = RerankerConfig(
             enabled=reranker_raw.get("enabled", RerankerConfig.enabled),
-            model=reranker_raw.get("model", RerankerConfig.model),
+            model=self._parse_model_id(reranker_raw, "reranker", required=False),
             overfetch_factor=reranker_raw.get("overfetch_factor", RerankerConfig.overfetch_factor),
         )
 
@@ -532,7 +583,7 @@ class ConfigLoader:
             "embedding": embedding_data,
             "reranker": {
                 "enabled": config.reranker.enabled,
-                "model": config.reranker.model,
+                **({"model": config.reranker.model} if config.reranker.model is not None else {}),
                 "overfetch_factor": config.reranker.overfetch_factor,
             },
             "storage": {

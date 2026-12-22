@@ -36,7 +36,7 @@ from rag_mcp.indexing_pipeline import IndexingPipeline
 
 def _make_config() -> AppConfig:
     return AppConfig(
-        embedding=EmbeddingConfig(),
+        embedding=EmbeddingConfig(model="m"),
         storage=StorageConfig(path="/nonexistent"),
         chunking=ChunkingConfig(chunk_size=1000, chunk_overlap=200),
         projects=[],

@@ -18,6 +18,8 @@ from rag_mcp.config_loader import ConfigLoader, AppConfig
 SAMPLE_CONFIG = """
 embedding:
   model: "sentence-transformers/all-MiniLM-L6-v2"
+reranker:
+  enabled: false
 
 storage:
   path: "./data"
@@ -136,6 +138,8 @@ if __name__ == "__main__":
 LOG_CONFIG_TEMPLATE = """
 embedding:
   model: "sentence-transformers/all-MiniLM-L6-v2"
+reranker:
+  enabled: false
 storage:
   path: "./data"
   collection_prefix: "test_rag"

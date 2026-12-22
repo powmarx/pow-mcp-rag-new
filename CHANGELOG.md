@@ -69,6 +69,12 @@ Changes since 1.2.1 (2026-08-13).
   `index_extensions` if you need them.
 - Reranker scores are mapped to the 0 to 1 range with a sigmoid. They used to be raw model
   logits.
+- `config.yaml` must name its embedding model. A missing `embedding.model` is now an error that
+  names the file and gives an example. Before, the server filled in `BAAI/bge-small-en-v1.5`,
+  which is not the model of the config templates or the Docker image. A missing `reranker.model`
+  turns the reranker off with a warning at server startup. Before, the server filled in
+  `cross-encoder/ms-marco-MiniLM-L-6-v2`. An empty model id, or one with whitespace or over 200
+  characters, is rejected.
 - Tool-call events cut every text parameter to 500 characters, in `params` and in `message`.
   `query` is still cut to 100. Before, only `query` was cut, so a long path or pattern was
   written in full to stderr and to the event file.
@@ -149,6 +155,10 @@ Changes since 1.2.1 (2026-08-13).
 - **Chunking.** Unchanged files are skipped on re-index, so the chunking changes and the
   `Section:` lines apply to a file when it changes, or to everything after
   `rag-mcp index --reset`.
+- **Model ids.** A `config.yaml` without `embedding.model` no longer loads, and one without
+  `reranker.model` runs without reranking. For a config written before this version, add the
+  models it was using: `BAAI/bge-small-en-v1.5` and `cross-encoder/ms-marco-MiniLM-L-6-v2`.
+  Configs created from the templates already name both models.
 - **Query prefix.** A `config.yaml` without `embedding.query_instruction` that uses
   `BAAI/bge-m3`, or a model other than `BAAI/bge-m3` and `BAAI/bge-small-en-v1.5`, no longer
   sends the BGE prefix with queries. The next index run or search prints one warning per

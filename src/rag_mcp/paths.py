@@ -88,6 +88,22 @@ def resolve_data_path() -> Path:
     return default_data_path()
 
 
+def seed_stub_text() -> str:
+    """The config written when no template is found. Names the recommended
+    models and, like the bundled template, leaves out
+    ``embedding.query_instruction``, so both seeding paths give the same
+    embedding dimension (spec docker-deploy-hardening R19.3)."""
+    from rag_mcp.model_defaults import RECOMMENDED_EMBEDDING_MODEL, RECOMMENDED_RERANKER_MODEL
+
+    return (
+        f"embedding:\n  model: {RECOMMENDED_EMBEDDING_MODEL}\n"
+        f"reranker:\n  enabled: true\n  model: {RECOMMENDED_RERANKER_MODEL}\n"
+        "storage:\n  path: ''\n  collection_prefix: rag\n  mode: local\n"
+        "chunking:\n  chunk_size: 1000\n  chunk_overlap: 200\n"
+        "projects: []\n"
+    )
+
+
 def _seed_config(target: Path) -> None:
     """
     Copy config.template.yaml to the target path on first run.
@@ -109,17 +125,7 @@ def _seed_config(target: Path) -> None:
         return
 
     # No template found — create minimal stub so the app can start.
-    # Kept in sync with config_loader.py's EmbeddingConfig/RerankerConfig
-    # dataclass defaults (BAAI/bge-small-en-v1.5 + reranker enabled) so a
-    # missing template doesn't silently downgrade retrieval quality.
-    target.write_text(
-        "embedding:\n  model: BAAI/bge-small-en-v1.5\n"
-        "reranker:\n  enabled: true\n"
-        "storage:\n  path: ''\n  collection_prefix: rag\n  mode: local\n"
-        "chunking:\n  chunk_size: 1000\n  chunk_overlap: 200\n"
-        "projects: []\n",
-        encoding="utf-8",
-    )
+    target.write_text(seed_stub_text(), encoding="utf-8")
     print(f"[config] WARNING: bundled template not found, created minimal stub at {target}", file=sys.stderr)
 
 def resolve_package_data_file(relative_name: str) -> Path:

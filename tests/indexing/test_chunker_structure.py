@@ -360,7 +360,7 @@ def test_pipeline_stores_breadcrumb_metadata_per_chunk():
     from rag_mcp.indexing_pipeline import IndexingPipeline
 
     config = AppConfig(
-        embedding=EmbeddingConfig(), storage=StorageConfig(path="/nonexistent"),
+        embedding=EmbeddingConfig(model="m"), storage=StorageConfig(path="/nonexistent"),
         chunking=ChunkingConfig(chunk_size=250, chunk_overlap=40), projects=[],
     )
     store = MagicMock()

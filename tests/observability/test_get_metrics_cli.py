@@ -154,7 +154,7 @@ def test_default_path_derived_from_config_storage_path(tmp_path, monkeypatch, ca
     storage = tmp_path / "chroma-data"
     cfg = tmp_path / "config.yaml"
     cfg.write_text(
-        f"embedding:\n  model: m\nstorage:\n  path: '{storage}'\n  collection_prefix: rag\nprojects: []\n",
+        f"embedding:\n  model: m\nreranker:\n  enabled: false\nstorage:\n  path: '{storage}'\n  collection_prefix: rag\nprojects: []\n",
         encoding="utf-8",
     )
     monkeypatch.setenv("RAG_CONFIG_PATH", str(cfg))
@@ -175,7 +175,7 @@ def test_relative_storage_path_pip_mode_uses_data_dir(tmp_path, monkeypatch, cap
     from rag_mcp import _server
 
     cfg = tmp_path / "config.yaml"
-    cfg.write_text("storage:\n  path: './data'\nprojects: []\n", encoding="utf-8")
+    cfg.write_text("embedding:\n  model: m\nreranker:\n  enabled: false\nstorage:\n  path: './data'\nprojects: []\n", encoding="utf-8")
     monkeypatch.setenv("RAG_CONFIG_PATH", str(cfg))
     monkeypatch.setenv("RAG_DATA_PATH", str(tmp_path / "data-dir"))
     monkeypatch.setattr(_server, "find_server_script", lambda: None)
@@ -189,7 +189,7 @@ def test_relative_storage_path_repo_mode_uses_server_py_dir(tmp_path, monkeypatc
     from rag_mcp import _server
 
     cfg = tmp_path / "config.yaml"
-    cfg.write_text("storage:\n  path: './data'\nprojects: []\n", encoding="utf-8")
+    cfg.write_text("embedding:\n  model: m\nreranker:\n  enabled: false\nstorage:\n  path: './data'\nprojects: []\n", encoding="utf-8")
     monkeypatch.setenv("RAG_CONFIG_PATH", str(cfg))
     monkeypatch.setenv("RAG_DATA_PATH", str(tmp_path / "data-dir"))  # must be ignored in this mode
     fake_server_py = tmp_path / "app" / "server.py"
@@ -202,7 +202,7 @@ def test_relative_storage_path_repo_mode_uses_server_py_dir(tmp_path, monkeypatc
 def test_real_repo_checkout_cli_and_server_py_agree(tmp_path, monkeypatch, capsys):
     """End to end in this checkout: the path the CLI resolves == the one server.py configures."""
     cfg = tmp_path / "config.yaml"
-    cfg.write_text("storage:\n  path: './data'\nprojects: []\n", encoding="utf-8")
+    cfg.write_text("embedding:\n  model: m\nreranker:\n  enabled: false\nstorage:\n  path: './data'\nprojects: []\n", encoding="utf-8")
     monkeypatch.setenv("RAG_CONFIG_PATH", str(cfg))
     monkeypatch.delenv("RAG_DATA_PATH", raising=False)
 

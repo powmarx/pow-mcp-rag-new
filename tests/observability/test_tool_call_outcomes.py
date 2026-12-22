@@ -107,7 +107,7 @@ def make_ctx(
     ``list_collections``: what ``store.list_collections()`` returns (default: empty).
     """
     config = AppConfig(
-        embedding=EmbeddingConfig(),
+        embedding=EmbeddingConfig(model="m"),
         storage=StorageConfig(path=str(tmp_path / "data")),
         chunking=ChunkingConfig(),
         projects=list(projects or []),

@@ -203,7 +203,7 @@ def test_indexing_pipeline_outer_message_unchanged_and_event_emitted(tmp_path, c
         path=p, relative_path=p.name, content=p.read_text(), file_hash=f"hash-{p.name}"
     )
     config = AppConfig(
-        embedding=EmbeddingConfig(), storage=StorageConfig(path=str(tmp_path)),
+        embedding=EmbeddingConfig(model="m"), storage=StorageConfig(path=str(tmp_path)),
         chunking=ChunkingConfig(), projects=[],
     )
     pipeline = IndexingPipeline(

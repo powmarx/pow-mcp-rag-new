@@ -21,6 +21,8 @@ def _write_config(path: Path) -> None:
         """
 embedding:
   model: "sentence-transformers/all-MiniLM-L6-v2"
+reranker:
+  enabled: false
 
 storage:
   path: "./data"
