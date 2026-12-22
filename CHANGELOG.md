@@ -49,10 +49,12 @@ Changes since 1.2.1 (2026-08-13).
   is now `BAAI/bge-m3`, and reranker `cross-encoder/ms-marco-MiniLM-L-6-v2` is now
   `BAAI/bge-reranker-v2-m3`. Existing `config.yaml` files keep their models. See the upgrade
   notes for Docker.
-- New configs set `embedding.query_instruction: ""`, so searches no longer prepend the BGE
-  prefix "Represent this sentence for searching relevant passages: " (BAAI/bge-m3 does not need
-  it). Docker and repo-checkout configs already did this. Existing `config.yaml` files keep
-  their value.
+- When `embedding.query_instruction` is not set, the query prefix now depends on the embedding
+  model: none for `BAAI/bge-m3`, and "Represent this sentence for searching relevant passages: "
+  for `BAAI/bge-small-en-v1.5`. Other models get no prefix and a warning at startup. Before, a
+  missing key always meant the BGE prefix. A value set in `config.yaml`, including `""`, is still
+  used as written. New configs no longer write the key, and saving `config.yaml` (for example
+  with `--add-project`) no longer adds it.
 - New Docker and repo-checkout configs no longer index `.bat`, `.sh` and `.yaml` files by
   default, which matches pip installs and the defaults listed in the README. Add them under
   `index_extensions` if you need them.
@@ -126,6 +128,10 @@ Changes since 1.2.1 (2026-08-13).
 - **Chunking.** Unchanged files are skipped on re-index, so the chunking changes and the
   `Section:` lines apply to a file when it changes, or to everything after
   `rag-mcp index --reset`.
+- **Query prefix.** A `config.yaml` without `embedding.query_instruction` that uses
+  `BAAI/bge-m3`, or a model other than `BAAI/bge-m3` and `BAAI/bge-small-en-v1.5`, no longer
+  sends the BGE prefix with queries. The next index run or search prints one warning per
+  collection about the changed query instruction. No reindex is needed.
 - **Collection stamp.** Collections created by 1.2.1 have no stamp. The first index run with
   this version stamps each collection whose vectors match the configured model, and prints one
   warning for it. When the configured model produces vectors of another size, for example an old

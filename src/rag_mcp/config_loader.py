@@ -107,15 +107,25 @@ class StorageConfig:
     url: str = ""  # Remote ChromaDB URL (Phase 2)
 
 
+class ConfigValueError(ValueError):
+    """A configuration value that is rejected. Names the key and what was
+    wrong. A ``ValueError``, like the other config errors of this loader."""
+
+
+MAX_QUERY_INSTRUCTION_CHARS = 512
+
+
 @dataclass
 class EmbeddingConfig:
     """Embedding model configuration."""
 
     model: str = "BAAI/bge-small-en-v1.5"
-    # Some models (e.g. BGE) score noticeably better on retrieval when queries
-    # are prefixed with an instruction (documents are NOT prefixed). Left
-    # empty for models that don't need it (e.g. MiniLM).
-    query_instruction: str = "Represent this sentence for searching relevant passages: "
+    # Prefix prepended to queries only (documents are not prefixed). None
+    # means the key is absent or null in config.yaml: EmbeddingGenerator then
+    # takes the prompt table value for the model id (model_prompts.py). A
+    # string, including "", is used as written (spec docker-deploy-hardening
+    # Requirement 13).
+    query_instruction: str | None = None
 
 
 @dataclass
@@ -216,15 +226,32 @@ class ConfigLoader:
         expanded_path = Path(expanded).expanduser()
         return str(expanded_path.resolve())
 
+    @staticmethod
+    def _parse_query_instruction(embedding_raw: dict[str, Any]) -> str | None:
+        """None for an absent or null key, the string verbatim otherwise
+        (R13.1, R13.2). A non-string, or a string over 512 characters, is
+        rejected (R13.5)."""
+        value = embedding_raw.get("query_instruction")
+        if value is None:
+            return None
+        if not isinstance(value, str):
+            raise ConfigValueError(
+                f"embedding.query_instruction must be a string, got {type(value).__name__}: {value!r}"
+            )
+        if len(value) > MAX_QUERY_INSTRUCTION_CHARS:
+            raise ConfigValueError(
+                f"embedding.query_instruction must be at most {MAX_QUERY_INSTRUCTION_CHARS} "
+                f"characters, got {len(value)}"
+            )
+        return value
+
     def _parse_config(self, raw: dict[str, Any]) -> AppConfig:
         """Parse raw YAML dict into typed AppConfig."""
         # Embedding config
         embedding_raw = raw.get("embedding", {})
         embedding = EmbeddingConfig(
             model=embedding_raw.get("model", EmbeddingConfig.model),
-            query_instruction=embedding_raw.get(
-                "query_instruction", EmbeddingConfig.query_instruction
-            ),
+            query_instruction=self._parse_query_instruction(embedding_raw),
         )
 
         # Storage config
@@ -496,11 +523,13 @@ class ConfigLoader:
 
             projects_data.append(proj_data)
 
+        embedding_data: dict[str, Any] = {"model": config.embedding.model}
+        # An absent key stays absent, so a saved config.yaml keeps following
+        # the prompt table (R13.14). A present value is written as loaded.
+        if config.embedding.query_instruction is not None:
+            embedding_data["query_instruction"] = config.embedding.query_instruction
         return {
-            "embedding": {
-                "model": config.embedding.model,
-                "query_instruction": config.embedding.query_instruction,
-            },
+            "embedding": embedding_data,
             "reranker": {
                 "enabled": config.reranker.enabled,
                 "model": config.reranker.model,

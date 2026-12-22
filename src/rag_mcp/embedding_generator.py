@@ -12,16 +12,22 @@ import sys
 import time
 
 from rag_mcp import observability
+from rag_mcp.model_prompts import document_prompt, prompt_warning, resolve_query_instruction
 
 
 class EmbeddingGenerator:
     """Generates embeddings using a local SentenceTransformer model."""
 
-    def __init__(self, model_name: str, query_instruction: str = ""):
+    def __init__(self, model_name: str, query_instruction: str | None = None):
         self.model_name = model_name
-        # Instruction prefix prepended to queries only (not documents). Some
-        # models (e.g. BAAI/bge-*) need this for good retrieval quality.
-        self.query_instruction = query_instruction
+        # ``query_instruction`` is the configured value: None when
+        # embedding.query_instruction is absent or null. The effective prefix,
+        # prepended to queries only, comes from the prompt table in that case
+        # (spec docker-deploy-hardening Requirement 13). The collection stamp
+        # reads the effective value.
+        self.configured_query_instruction = query_instruction
+        self.query_instruction = resolve_query_instruction(model_name, query_instruction)
+        self.document_prompt = document_prompt(model_name)
         self.model = None  # SentenceTransformer instance, loaded lazily
         self.load_time_ms: float = 0
 
@@ -33,9 +39,13 @@ class EmbeddingGenerator:
         self.model = SentenceTransformer(self.model_name)
         self.load_time_ms = (time.time() - start) * 1000
         print(
-            f"[startup] Embedding model loaded in {self.load_time_ms:.0f}ms: {self.model_name}",
+            f"[startup] Embedding model loaded in {self.load_time_ms:.0f}ms: {self.model_name} "
+            f"(query instruction {self.query_instruction!r}, document prompt {self.document_prompt!r})",
             file=sys.stderr,
         )
+        warning = prompt_warning(self.model_name, self.configured_query_instruction)
+        if warning:
+            print(f"[warning] {warning}", file=sys.stderr)
 
     def embedding_dimension(self) -> int:
         """Number of values in one vector this model produces (spec
@@ -66,6 +76,8 @@ class EmbeddingGenerator:
                 Larger values use more memory but are significantly faster.
                 Default 256 balances speed and memory for typical workloads.
         """
+        if self.document_prompt:
+            texts = [f"{self.document_prompt}{text}" for text in texts]
         return self._encode(texts, batch_size=batch_size, kind="documents")
 
     def encode_query(self, query: str) -> list[float]:
@@ -82,11 +94,15 @@ class EmbeddingGenerator:
         try:
             if not self.model:
                 raise RuntimeError("Model not loaded. Call load() first.")
+            # prompt="" applies no model-declared prompt (sentence-transformers
+            # 5.6.1 uses default_prompt_name only when prompt is None). The
+            # query instruction and the document prompt are already in the text.
             return self.model.encode(
                 texts,
                 batch_size=batch_size,
                 show_progress_bar=False,
                 normalize_embeddings=True,
+                prompt="",
             ).tolist()
         except Exception as e:
             observability.log_embed_failure_event(

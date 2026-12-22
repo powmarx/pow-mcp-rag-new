@@ -9,8 +9,8 @@ structural pattern behind them.
 > **C1** is fixed (the `server` volume in `docker-compose.yml` is the shared named volume and
 > `docker compose config` passes). **T1** is fixed (`config/` and `src/rag_mcp/data/` hold
 > identical copies of `config.template.yaml`, `server_info.json` and `detection_rules.json`).
-> **T2** is partly fixed: both templates now write `query_instruction: ""`, but the code default
-> in `EmbeddingConfig` is still the BGE prefix, so a `config.yaml` without the key still gets it.
+> **T2** is fixed: the templates omit `query_instruction`, and an absent key takes the prompt
+> table value for the configured model id (`src/rag_mcp/model_prompts.py`).
 > The rest of the document is unchanged and describes the repository as analysed.
 
 ---
