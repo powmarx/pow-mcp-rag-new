@@ -591,10 +591,10 @@ that quote them (for example `test_embed_failure_log.py:223` asserts
 | 1 | P0-1, P1-1, P1-2 | **Done.** |
 | 2 | P0-4 (1) | **Done.** |
 | 3 | P0-2 | **Done.** |
-| 4 | P0-3 (a) | **Done.** The `stamp` stage is wired once the `docker-deploy-hardening` stamp code exists. |
+| 4 | P0-3 (a) | **Done.** The `stamp` stage is recorded since commit `3e2f399` (docker-deploy-hardening task 6.5). |
 | 5 | P0-3 (b) | **Done.** `docker-deploy-hardening` Requirement 5 is checked against it. |
 | 6 | P0-4 (2) | **Done.** |
-| 7 | P3-4, then P1-3 and P1-4 | P1-3 changes a documented contract and one test. P1-4 adds envelope fields. |
+| 7 | P3-4, then P1-3 and P1-4 | P3-4 **done**: `observability.configure_from_config()`. P1-3 changes a documented contract and one test. P1-4 adds envelope fields. |
 | 8 | P2 | Independent of each other except P2-4, which needs step 3. P2-2 first. |
 | 9 | P3 | On demand. |
 

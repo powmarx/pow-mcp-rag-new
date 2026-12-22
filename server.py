@@ -148,8 +148,7 @@ except Exception as e:
 
 # Structured tool-call events: stderr + <storage.path>/observability/events.jsonl
 # (RAG_OBSERVABILITY_LOG_PATH overrides the file location).
-observability.configure(observability.default_log_path(config.storage.path))
-print(f"[startup] Event log: {observability.resolve_log_path()}", file=sys.stderr)
+print(f"[startup] Event log: {observability.configure_from_config(config)}", file=sys.stderr)
 
 startup_ms = (time.time() - startup_start) * 1000
 print(f"[startup] Core ready in {startup_ms:.0f}ms", file=sys.stderr)

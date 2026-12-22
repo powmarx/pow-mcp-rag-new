@@ -146,6 +146,18 @@ def configure(log_path: str | Path | None) -> None:
         _warned.clear()
 
 
+def configure_from_config(config: Any) -> Path | None:
+    """Configure the file sink of an entry point from its loaded ``AppConfig``
+    and return the effective path (plan item P3-4).
+
+    The one call that ``server.py``, ``_server.py``, ``indexer.py`` and
+    ``_indexer.py`` make, so a setting added later is read in one place.
+    ``config.storage.path`` must already be resolved by the caller.
+    """
+    configure(default_log_path(config.storage.path))
+    return resolve_log_path()
+
+
 def default_log_path(storage_path: str | Path) -> Path:
     """Conventional file location: next to the ChromaDB data."""
     return Path(storage_path) / DEFAULT_LOG_RELATIVE_PATH

@@ -125,8 +125,7 @@ def _run_inline() -> None:
 
     # Structured tool-call events: stderr + <storage.path>/observability/events.jsonl
     # (RAG_OBSERVABILITY_LOG_PATH overrides the file location).
-    observability.configure(observability.default_log_path(config.storage.path))
-    print(f"[startup] Event log: {observability.resolve_log_path()}", file=sys.stderr)
+    print(f"[startup] Event log: {observability.configure_from_config(config)}", file=sys.stderr)
 
     embedding_gen = EmbeddingGenerator(config.embedding.model, config.embedding.query_instruction)
     print(f"[startup] Embedding model configured: {config.embedding.model} (lazy load)", file=sys.stderr)
