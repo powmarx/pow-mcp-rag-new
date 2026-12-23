@@ -44,7 +44,13 @@ def run_subprocess_case(case: dict[str, Any], context: dict[str, Any] | None = N
         output = (completed.stdout or "") + (completed.stderr or "")
     except subprocess.TimeoutExpired as exc:
         timed_out = True
-        output = (exc.stdout or "") + (exc.stderr or "")
+        # TimeoutExpired keeps the captured output as bytes even with text=True
+        # (Python docs). Windows returns text only because run() reads the pipes
+        # again after the kill.
+        output = "".join(
+            part.decode("utf-8", errors="replace") if isinstance(part, bytes) else (part or "")
+            for part in (exc.stdout, exc.stderr)
+        )
         completed = None
 
     if expect_timeout:
