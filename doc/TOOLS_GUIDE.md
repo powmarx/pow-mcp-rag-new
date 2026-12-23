@@ -24,8 +24,8 @@ You don't call these tools directly — just ask questions naturally and the AI 
 | 14 | [`add_folder`](#14-add_folder--index-a-folder) | Index all files in a folder and persist for re-indexing | "Add the tests folder to the project A project" |
 | 15 | [`search_logs`](#15-search_logs--structured-log-search) | Search indexed log events with filtering | "Find ERR entries with error code 88a153 in the last hour" |
 | 16 | [`index_log_file`](#16-index_log_file--index-a-log-file-on-demand) | Index a log file (or time window) on demand | "Index the last hour of device-26-04-28.log" |
-| 17 | [`remove_project`](#17-remove_project--remove-a-project) | Remove a project and all its indexed data | "Remove the device logs project" |
-| 18 | [`clear_project_index`](#18-clear_project_index--clear-indexed-data) | Clear indexed data but keep project config | "Clear the device logs index" |
+| 17 | [`remove_project`](#17-remove_project--remove-a-project) | Stop searching a project, keep its config and its index | "Remove the device logs project" |
+| 18 | [`clear_project_index`](#18-clear_project_index--clear-indexed-data) | Delete a project's index (active, removed, or not in config.yaml) | "Clear the device logs index" |
 | 19 | [`remove_file_from_index`](#19-remove_file_from_index--remove-a-files-chunks) | Remove a specific file's chunks from the index | "Remove device-26-04-28.log from the index" |
 | 20 | [`get_metrics`](#20-get_metrics--live-server-counters) | Live observability counters of the server process | "Show me the RAG server metrics" |
 
@@ -284,13 +284,13 @@ path the chunk belongs to (e.g. `Section: Install > Quick Start`).
 
 ### 17. remove_project — Remove a project
 
-**What it does:** Removes a project entirely — deletes all indexed chunks from ChromaDB AND removes the project entry from config.yaml.
+**What it does:** Marks the project as removed in config.yaml (`removed: true`). The RAG MCP server stops searching and listing it, but its configuration and its index are kept.
 
-**When to use:** When you no longer need a project in the RAG index and want to clean up completely.
+**When to use:** When you want to take a project out of the searches for a while. To free its disk space too, call `clear_project_index` afterward.
 
 **Example prompts:**
 - "Remove the my_logs project"
-- "Delete the old test project from RAG"
+- "Stop searching the old test project"
 
 **Parameters:**
 
@@ -299,17 +299,26 @@ path the chunk belongs to (e.g. `Section: Install > Quick Start`).
 | `name` | string (required) | Project name to remove |
 
 **Behavior:**
-- Deletes all ChromaDB chunks for the project
-- Removes the project from config.yaml (permanent)
-- Returns confirmation with chunk count deleted
+- Sets `removed: true` in config.yaml (the configuration is preserved)
+- Keeps the ChromaDB index, which no tool searches while the project is removed
+- Returns the number of chunks kept and the `clear_project_index` call that deletes them
+- `add_project` with the same name re-activates the project with its sources, and its index is searchable again at once
+
+**Project states:**
+
+| State | In config.yaml | Searched and listed | Index |
+|---|---|---|---|
+| active | yes | yes | kept |
+| removed | with `removed: true` | no (named in the `list_projects` footer) | kept |
+| not in config.yaml | no | no (named in the `list_projects` footer) | kept until `clear_project_index` |
 
 ---
 
 ### 18. clear_project_index — Clear indexed data
 
-**What it does:** Deletes all indexed chunks for a project but keeps the project configured in config.yaml. Ready for re-indexing.
+**What it does:** Deletes all indexed chunks of a project and leaves config.yaml unchanged. Works for an active or removed project, and for an index whose project is no longer in config.yaml.
 
-**When to use:** When you want to re-index a project from scratch without reconfiguring it.
+**When to use:** When you want to re-index a project from scratch, or to free the space of a project you removed.
 
 **Example prompts:**
 - "Clear the device logs index"
@@ -323,8 +332,8 @@ path the chunk belongs to (e.g. `Section: Install > Quick Start`).
 
 **Behavior:**
 - Deletes all ChromaDB chunks for the project
-- Does NOT modify config.yaml — project remains configured
-- Use `index_log_file` or background reindex to re-populate
+- Does NOT modify config.yaml
+- Run the indexer (`rag-mcp index --project NAME`) to re-populate an active project
 
 ---
 

@@ -135,8 +135,11 @@ class Server:
     # -- background work ------------------------------------------------------
 
     def log_index_status(self) -> None:
+        from rag_mcp.config_loader import PROJECT_REMOVED
+        from rag_mcp.tools.helpers import split_accessible
+
         try:
-            collections = self.store.list_collections()
+            collections, hidden = split_accessible(self.config, self.store.list_collections())
             if not collections:
                 _log(
                     "[startup] WARNING: No projects indexed yet. "
@@ -147,6 +150,12 @@ class Server:
                     self.store.client.get_collection(name=c.name).count() for c in collections
                 )
                 _log(f"[startup] {len(collections)} project(s) indexed, {total_chunks} total chunks available")
+            if hidden:
+                names = ", ".join(
+                    f"{name} ({'removed' if state == PROJECT_REMOVED else 'not in config.yaml'})"
+                    for name, state in hidden
+                )
+                _log(f"[startup] Not accessible: {names}. Their indexes are kept.")
         except Exception as e:
             _log(f"[startup] Could not check index status: {e}")
 

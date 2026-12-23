@@ -95,6 +95,11 @@ def _ctx(collections, open_fails=()):
 
     ctx = MagicMock()
     ctx.config.storage.collection_prefix = "rag"
+    # Every collection belongs to a configured project (config_loader.project_state).
+    ctx.config.projects = [
+        SimpleNamespace(name=name[len("rag_"):], removed=False, description="", base_path="")
+        for name in by_name
+    ]
     ctx.config.reranker.enabled = False
     ctx.reranker = None
     ctx.reindex_in_progress.return_value = False

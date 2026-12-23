@@ -14,6 +14,7 @@ import json
 import sys
 import time
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import chromadb
@@ -206,6 +207,8 @@ def test_search_logs_triggers_backfill_once_and_logs_both_events(store, capsys, 
     ctx = MagicMock()
     ctx.store = store
     ctx.config.storage.collection_prefix = PREFIX
+    # The collection belongs to a configured project (config_loader.project_state).
+    ctx.config.projects = [SimpleNamespace(name="logs", removed=False, description="", base_path="")]
     monkeypatch.setattr(logs_mod, "_ctx", ctx)
     monkeypatch.setattr(logs_mod, "_epoch_backfilled_collections", set())
 

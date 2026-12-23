@@ -84,7 +84,9 @@ class ProjectConfig:
     sources: list[SourcePattern] = field(default_factory=list)
     log_settings: LogSettings | None = None
     auto_reindex: bool = True  # If False, skip this project during background reindex
-    removed: bool = False  # If True, project is soft-deleted (data cleared, config preserved)
+    # If True, the RAG MCP server does not search or list the project. Its
+    # config and its index are kept (see project_state).
+    removed: bool = False
 
 
 @dataclass
@@ -158,6 +160,26 @@ class RerankerConfig:
     def active(self) -> bool:
         """Enabled and naming a model: the server builds a reranker."""
         return bool(self.enabled) and self.model is not None
+
+
+PROJECT_ACTIVE = "active"
+PROJECT_REMOVED = "removed"
+PROJECT_NOT_CONFIGURED = "not_configured"
+
+
+def project_state(config: "AppConfig", name: str) -> str:
+    """The state of a project name, which decides what the RAG MCP server does
+    with it. Only an active project is searched and listed. Removing a project
+    never deletes its index: clear_project_index does.
+
+    * ``active``: in config.yaml, not removed
+    * ``removed``: in config.yaml with ``removed: true`` (config kept)
+    * ``not_configured``: not in config.yaml (an index may still exist)
+    """
+    for project in config.projects:
+        if project.name == name:
+            return PROJECT_REMOVED if project.removed else PROJECT_ACTIVE
+    return PROJECT_NOT_CONFIGURED
 
 
 def reranker_not_configured_warning(config: "AppConfig", config_path: str | Path) -> str | None:

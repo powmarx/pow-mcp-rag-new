@@ -25,6 +25,7 @@ from rag_mcp.config_loader import (
     AppConfig,
     ChunkingConfig,
     ConfigLoader,
+    ProjectConfig,
     RerankerConfig,
     StorageConfig,
 )
@@ -165,8 +166,9 @@ def _make_search_ctx(tmp_path: Path, reranker_enabled: bool, reranker_mock=None)
     """Build a ToolContext with a fake ChromaDB collection and mocked embedding/reranker."""
     from rag_mcp.tools import ToolContext
 
+    # The searched collection belongs to a configured project (config_loader.project_state).
     config = AppConfig(
-        projects=[],
+        projects=[ProjectConfig(name="p", description="", base_path=str(tmp_path))],
         storage=StorageConfig(path=str(tmp_path / "data"), collection_prefix="rag"),
         chunking=ChunkingConfig(chunk_size=200, chunk_overlap=20, separators=["\n\n", "\n"]),
         embedding=MagicMock(),

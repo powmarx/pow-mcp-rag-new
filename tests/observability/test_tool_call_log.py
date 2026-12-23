@@ -17,6 +17,7 @@ import sys
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
@@ -373,6 +374,8 @@ def test_real_tool_call_site_emits_event(tmp_path, capsys, monkeypatch):
     }
     ctx = MagicMock()
     ctx.store.get_collection.return_value = col
+    # The project is configured (config_loader.project_state).
+    ctx.config.projects = [SimpleNamespace(name="proj", removed=False)]
     monkeypatch.setattr(search_mod, "_ctx", ctx)
 
     out = search_mod.find_variable("NOTE_MAX", project="proj")

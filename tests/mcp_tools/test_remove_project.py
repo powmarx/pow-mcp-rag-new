@@ -2,8 +2,9 @@
 Tests for remove_project MCP tool.
 
 Verifies that:
-1. Removing an existing project deletes its ChromaDB collection
-2. Removing a project removes it from config.yaml (soft-delete: marks removed=True)
+1. Removing an existing project keeps its ChromaDB collection (the index
+   is deleted only by clear_project_index)
+2. Removing a project marks it removed=True in config.yaml (config kept)
 3. Removing a non-existent project returns an error
 4. Empty name returns an error
 5. Config is saved after removal
@@ -65,15 +66,19 @@ class TestRemoveProjectExecution:
         assert project is not None, "Project should still exist in config"
         assert project.removed is True, "Project should be marked as removed"
 
-        # Verify collection was deleted
-        server.store.delete_collection.assert_called_once_with(proj_name)
+        # The index is kept
+        server.store.delete_collection.assert_not_called()
 
         # Verify config was saved
         server.loader.save.assert_called_once()
 
         # Verify response
-        assert "removed successfully" in result
-        assert "42" in result  # chunks deleted count
+        assert result == (
+            f"Project '{proj_name}' removed from the RAG MCP server.\n"
+            f"  Index kept: 42 chunks (not searchable while removed)\n"
+            f"  Config: marked as removed (configuration preserved)\n"
+            f"  To delete the index: clear_project_index('{proj_name}')"
+        )
 
     def test_removes_project_with_no_collection(self, monkeypatch):
         """Should handle project that has no ChromaDB collection gracefully."""
@@ -92,8 +97,8 @@ class TestRemoveProjectExecution:
 
         result = remove_project(name=proj_name)
 
-        assert "removed successfully" in result
-        assert "0" in result  # 0 chunks deleted
+        assert f"Project '{proj_name}' removed from the RAG MCP server." in result
+        assert "Index kept: 0 chunks" in result
 
     def test_config_save_failure_reports_error(self, monkeypatch):
         """If config save fails, should report the error."""
@@ -115,5 +120,6 @@ class TestRemoveProjectExecution:
 
         result = remove_project(name=proj_name)
 
-        assert "failed to update config.yaml" in result
-        assert "disk full" in result
+        assert result == "Error: failed to update config.yaml: disk full"
+        project = next(p for p in server.config.projects if p.name == proj_name)
+        assert project.removed is False, "a failed save leaves the project active"

@@ -127,9 +127,8 @@ Error (`message` carries the first line of `error` only, so stderr stays one lin
 ```
 
 What counts as `error` is "the tool answered with an error text": every `Error: ...` return, plus
-the three failure texts that don't start with that prefix (`No indexed collections found.`,
-`No code or doc/spec files found in: ...` from `add_project`, and `Collection deleted ... but
-failed to update config.yaml` from `remove_project`). What stays `ok` is every genuine
+the two failure texts that don't start with that prefix (`No indexed collections found.` and
+`No code or doc/spec files found in: ...` from `add_project`). What stays `ok` is every genuine
 answer, including empty ones — `No results found for query`, `No files found in project`,
 `Pattern saved to config (no files matched yet)`, a re-activated project, an `index_log_file`
 run that was cancelled or skipped a file (the per-file problems are in the result text; the call

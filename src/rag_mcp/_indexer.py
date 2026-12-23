@@ -54,6 +54,38 @@ def index_command(repo_root: Path | None) -> str:
     return "python indexer.py" if repo_root is not None else "rag-mcp index"
 
 
+def _removed_warning(name: str) -> str:
+    return (
+        f"[yellow]Warning: Project '{name}' is marked as removed in config.yaml (removed: true). "
+        f"The command runs, but the RAG MCP server does not search the project. "
+        f"Delete the removed line to use it again.[/yellow]"
+    )
+
+
+def _skipped_line(name: str) -> str:
+    return f"[yellow]Skipped '{name}': marked as removed in config.yaml[/yellow]"
+
+
+def _warn_if_removed(config, name: str, console) -> None:
+    """Rule of config_loader.project_state: a command named for a removed
+    project runs, with a warning."""
+    from rag_mcp.config_loader import PROJECT_REMOVED, project_state
+
+    if project_state(config, name) == PROJECT_REMOVED:
+        console.print(_removed_warning(name))
+
+
+def _without_removed(projects, console) -> list:
+    """Every project except the removed ones, with one line per skipped project."""
+    kept = []
+    for project in projects:
+        if project.removed:
+            console.print(_skipped_line(project.name))
+        else:
+            kept.append(project)
+    return kept
+
+
 def main(repo_root: Path | None = None) -> None:
     """Run the indexer. ``repo_root``: see the module docstring."""
     from rich.console import Console
@@ -122,10 +154,38 @@ def _index(args, config, console, config_path: Path) -> None:
     from rag_mcp.file_reader import FileReader
     from rag_mcp.indexing_pipeline import IndexingPipeline
 
+    from rag_mcp.config_loader import PROJECT_NOT_CONFIGURED, project_state
+
     console.print("[bold green]RAG Document Indexer[/bold green]")
     console.print(f"Config: {config_path}\n")
 
     embedding_gen = EmbeddingGenerator(config.embedding.model, config.embedding.query_instruction)
+    # The identity is read at the first write, after the model is loaded below.
+    store = ChromaStore(config.storage, identity_provider=lambda: identity_of(embedding_gen))
+    store.connect()
+
+    # Which projects: decided before the model is loaded, so an unknown name
+    # fails fast. A removed project runs when named, and is skipped otherwise.
+    if args.project:
+        if project_state(config, args.project) == PROJECT_NOT_CONFIGURED:
+            collection = store.get_collection(args.project)
+            if collection is not None:
+                console.print(
+                    f"[red]Error: Project '{args.project}' is not in config.yaml. Its index "
+                    f"({collection.count()} chunks) is kept but not searchable. Add it with "
+                    f"--add-project, or delete the index with the clear_project_index tool.[/red]"
+                )
+            else:
+                console.print(f"[red]Project '{args.project}' not found in config.yaml[/red]")
+                console.print("Available projects:")
+                for p in config.projects:
+                    console.print(f"  - {p.name}")
+            sys.exit(1)
+        _warn_if_removed(config, args.project, console)
+        projects = [p for p in config.projects if p.name == args.project]
+    else:
+        projects = _without_removed(config.projects, console)
+
     console.print("Loading embedding model...")
     try:
         embedding_gen.load()
@@ -133,10 +193,6 @@ def _index(args, config, console, config_path: Path) -> None:
         console.print(f"[red]Error loading embedding model: {escape(str(e))}[/red]")
         sys.exit(1)
     console.print(f"[green]Model loaded:[/green] {config.embedding.model}\n")
-
-    # The model is loaded, so the identity is available to the stamp checks.
-    store = ChromaStore(config.storage, identity_provider=lambda: identity_of(embedding_gen))
-    store.connect()
 
     pipeline = IndexingPipeline(
         config=config,
@@ -146,19 +202,6 @@ def _index(args, config, console, config_path: Path) -> None:
         store=store,
         console=console,
     )
-
-    projects = (
-        [p for p in config.projects if p.name == args.project and not p.removed]
-        if args.project else
-        [p for p in config.projects if not p.removed]
-    )
-
-    if args.project and not projects:
-        console.print(f"[red]Project '{args.project}' not found in config.yaml[/red]")
-        console.print("Available projects:")
-        for p in config.projects:
-            console.print(f"  - {p.name}")
-        sys.exit(1)
 
     total_chunks = 0
     rejected: list[str] = []
@@ -244,6 +287,14 @@ def _handle_add_project(args, config, loader, console, *, repo_root: Path | None
         console.print(f"[red]Error: Path does not exist: {project_path}[/red]")
         sys.exit(1)
 
+    removed = next((p for p in config.projects if p.name == args.name and p.removed), None)
+    if removed is not None:
+        removed.removed = False
+        loader.save(config)
+        console.print(f"[green]Project '{args.name}' re-activated (was marked as removed). Its sources are kept.[/green]")
+        console.print(f"Run [cyan]{index_command(repo_root)} --project {args.name}[/cyan] to index it.")
+        return
+
     console.print(f"[bold green]Auto-detecting project structure[/bold green]")
     console.print(f"  Name: {args.name}")
     console.print(f"  Path: {project_path}\n")
@@ -314,6 +365,7 @@ def _handle_add_folder(args, config, loader, console) -> None:
         for p in config.projects:
             console.print(f"  - {p.name}")
         sys.exit(1)
+    _warn_if_removed(config, args.project, console)
 
     base_path = Path(project_config.base_path)
     try:
@@ -421,9 +473,7 @@ def _handle_add_pattern(args, config, loader, console) -> None:
         for p in config.projects:
             console.print(f"  - {p.name}")
         sys.exit(1)
-    if project_config.removed:
-        console.print(f"[red]Error: Project '{args.project}' is marked as removed. Re-add it first with --add-project.[/red]")
-        sys.exit(1)
+    _warn_if_removed(config, args.project, console)
 
     base_path = Path(project_config.base_path)
     full_pattern = str(base_path / args.pattern)
@@ -527,9 +577,10 @@ def _handle_convert_pdfs(args, config, console) -> None:
         if not projects:
             console.print(f"[red]Project '{args.project}' not found[/red]")
             sys.exit(1)
+        _warn_if_removed(config, args.project, console)
         target_projects = projects
     else:
-        target_projects = config.projects
+        target_projects = _without_removed(config.projects, console)
 
     total_converted = 0
     for project in target_projects:
@@ -563,12 +614,14 @@ def _handle_estimate(args, config, console, config_path: Path) -> None:
     file_reader = FileReader(pdf_cache_dir=Path(config.storage.path) / "pdf_cache")
     chunker = Chunker(config.chunking)
 
-    projects = config.projects
     if args.project:
-        projects = [p for p in projects if p.name == args.project]
+        projects = [p for p in config.projects if p.name == args.project]
         if not projects:
             console.print(f"[red]Project '{args.project}' not found[/red]")
             sys.exit(1)
+        _warn_if_removed(config, args.project, console)
+    else:
+        projects = _without_removed(config.projects, console)
 
     KB_PER_CHUNK = 10.0  # empirical: ~10 KB per chunk on disk (including indexes)
     grand_total_files = 0

@@ -15,6 +15,7 @@ filter-only path, so no embedding model is required. They live outside
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import chromadb
@@ -89,6 +90,8 @@ def ctx(store, monkeypatch):
     c = MagicMock()
     c.store = store
     c.config.storage.collection_prefix = PREFIX
+    # The collections these tests create belong to configured projects (config_loader.project_state).
+    c.config.projects = [SimpleNamespace(name=n, removed=False, description="", base_path="") for n in ('logs', 'logs_a', 'logs_b')]
     c.ensure_model_loaded = MagicMock()
     monkeypatch.setattr(logs_mod, "_ctx", c)
     monkeypatch.setattr(logs_mod, "_epoch_backfilled_collections", set())

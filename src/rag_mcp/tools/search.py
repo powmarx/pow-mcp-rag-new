@@ -5,7 +5,13 @@ import anyio
 import math
 
 from rag_mcp.tools import ToolContext
-from rag_mcp.tools.helpers import ToolCall, extract_snippet, guard_tool
+from rag_mcp.tools.helpers import (
+    ToolCall,
+    accessible_collections,
+    extract_snippet,
+    guard_tool,
+    open_project_collection,
+)
 from rag_mcp.tools.search_diagnostics import (
     SearchDiagnostics,
     collection_name,
@@ -106,18 +112,20 @@ def _search_docs_sync(
     failed: list[str] = []
     if project:
         try:
-            collection = _ctx.store.get_collection(project)
+            collection, access_error = open_project_collection(
+                _ctx, project, f"Error: Project '{project}' not found. Use list_projects() to see available projects."
+            )
         except Exception as e:
             # Not "not found": the store failed (P0-3(b)2).
             name = f"{_ctx.config.storage.collection_prefix}_{project}"
             diag.record("get_collection", name, e, project=project)
             call.all_failed, call.failed_collections = True, [name]
             return call.error(diag.all_failed_text(client_tool, [name]))
-        if collection is None:
-            return call.error(f"Error: Project '{project}' not found. Use list_projects() to see available projects.")
+        if access_error:
+            return call.error(access_error)
         collections = [collection]
     else:
-        collections_meta = _ctx.store.list_collections()
+        collections_meta = accessible_collections(_ctx)
         collections = []
         for col_meta in collections_meta:
             try:
@@ -365,7 +373,7 @@ def _find_function_sync(function_name: str, project: str = "") -> str:
         results_parts.append(source_results)
 
     # Also try text search for exact name matches
-    all_collections = _ctx.store.list_collections()
+    all_collections = accessible_collections(_ctx)
     prefix = _ctx.config.storage.collection_prefix
     exact_matches = []
 
@@ -436,17 +444,17 @@ def search_hex_pattern(pattern: str, project: str = "", top_k: int = 10) -> str:
     failed: list[str] = []
     if project:
         try:
-            collection = _ctx.store.get_collection(project)
+            collection, access_error = open_project_collection(_ctx, project, f"Error: Project '{project}' not found.")
         except Exception as e:
             # Not "not found": the store failed (P0-3(b)2).
             name = f"{_ctx.config.storage.collection_prefix}_{project}"
             diag.record("get_collection", name, e, project=project)
             return call.error(diag.all_failed_text(call.tool, [name]))
-        if collection is None:
-            return call.error(f"Error: Project '{project}' not found.")
+        if access_error:
+            return call.error(access_error)
         collections_to_search = [(project, collection)]
     else:
-        collections_meta = _ctx.store.list_collections()
+        collections_meta = accessible_collections(_ctx)
         prefix = _ctx.config.storage.collection_prefix
         collections_to_search = []
         for col_meta in collections_meta:
@@ -563,17 +571,17 @@ def find_variable(variable_name: str, project: str = "") -> str:
     failed: list[str] = []
     if project:
         try:
-            collection = _ctx.store.get_collection(project)
+            collection, access_error = open_project_collection(_ctx, project, f"Error: Project '{project}' not found.")
         except Exception as e:
             # Not "not found": the store failed (P0-3(b)2).
             name = f"{_ctx.config.storage.collection_prefix}_{project}"
             diag.record("get_collection", name, e, project=project)
             return call.error(diag.all_failed_text(call.tool, [name]))
-        if collection is None:
-            return call.error(f"Error: Project '{project}' not found.")
+        if access_error:
+            return call.error(access_error)
         collections_to_search = [(project, collection)]
     else:
-        collections_meta = _ctx.store.list_collections()
+        collections_meta = accessible_collections(_ctx)
         prefix = _ctx.config.storage.collection_prefix
         collections_to_search = []
         for col_meta in collections_meta:

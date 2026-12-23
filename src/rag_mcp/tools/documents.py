@@ -3,7 +3,13 @@
 import anyio
 
 from rag_mcp.tools import ToolContext
-from rag_mcp.tools.helpers import ToolCall, guard_tool, validate_path
+from rag_mcp.tools.helpers import (
+    ToolCall,
+    guard_tool,
+    open_project_collection,
+    split_accessible,
+    validate_path,
+)
 from rag_mcp.tools.search_diagnostics import SearchDiagnostics
 
 _ctx: ToolContext | None = None
@@ -43,9 +49,11 @@ def get_document(file_path: str, project: str) -> str:
     if not project:
         return call.error("Error: project is required.")
 
-    collection = _ctx.store.get_collection(project)
-    if collection is None:
-        return call.error(f"Error: Project '{project}' not found. Use list_projects() to see available projects.")
+    collection, access_error = open_project_collection(
+        _ctx, project, f"Error: Project '{project}' not found. Use list_projects() to see available projects."
+    )
+    if access_error:
+        return call.error(access_error)
 
     results = collection.get(
         where={"file_path": file_path},
@@ -83,10 +91,14 @@ def list_projects() -> str:
     """
     call = ToolCall("list_projects", {})
 
-    collections_meta = _ctx.store.list_collections()
+    all_collections = _ctx.store.list_collections()
 
-    if not collections_meta:
+    if not all_collections:
         return call.ok(0, "No projects indexed yet. Run 'python indexer.py' to index your projects.")
+
+    # Only active projects are listed. The others are named in one line, so
+    # an index that is kept but not searchable is never silent.
+    collections_meta, hidden = split_accessible(_ctx.config, all_collections)
 
     output_parts = []
     if _ctx.reindex_in_progress():
@@ -107,19 +119,7 @@ def list_projects() -> str:
             failed.append(col_meta.name)
             continue
 
-        # Find project description from config and check if removed
-        description = ""
-        is_removed = False
-        for p in _ctx.config.projects:
-            if p.name == project_name:
-                description = p.description
-                is_removed = p.removed
-                break
-
-        # Skip removed projects from listing
-        if is_removed:
-            continue
-
+        description = next((p.description for p in _ctx.config.projects if p.name == project_name), "")
         output_parts.append(
             f"  - {project_name}\n"
             f"    Description: {description}\n"
@@ -128,6 +128,11 @@ def list_projects() -> str:
 
     if failed and len(failed) == len(collections_meta):
         return call.error(diag.all_failed_text("list_projects", failed))
+    if hidden:
+        names = ", ".join(name for name, _ in hidden)
+        output_parts.append(
+            f"Not listed: {len(hidden)} indexed project(s) that are removed or not in config.yaml ({names}).\n"
+        )
     return call.ok(len(collections_meta), "\n".join(output_parts) + diag.partial_block(failed))
 
 
@@ -148,9 +153,9 @@ def list_files(project: str, file_type: str = "") -> str:
     if not project:
         return call.error("Error: project is required.")
 
-    collection = _ctx.store.get_collection(project)
-    if collection is None:
-        return call.error(f"Error: Project '{project}' not found.")
+    collection, access_error = open_project_collection(_ctx, project, f"Error: Project '{project}' not found.")
+    if access_error:
+        return call.error(access_error)
 
     # Get all metadata
     where_filter = {"file_type": file_type} if file_type else None
@@ -205,9 +210,9 @@ def get_project_summary(project: str) -> str:
     if not project:
         return call.error("Error: project is required.")
 
-    collection = _ctx.store.get_collection(project)
-    if collection is None:
-        return call.error(f"Error: Project '{project}' not found.")
+    collection, access_error = open_project_collection(_ctx, project, f"Error: Project '{project}' not found.")
+    if access_error:
+        return call.error(access_error)
 
     # Get all metadata
     results = collection.get(include=["metadatas"])

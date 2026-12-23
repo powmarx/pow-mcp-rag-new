@@ -10,6 +10,7 @@ from rag_mcp.tools.helpers import (
     FILE_TYPE_MAP,
     ToolCall,
     guard_tool,
+    removed_project_text,
     stamp_rejection,
     write_rejection,
 )
@@ -70,8 +71,7 @@ def _add_project_sync(name: str, path: str) -> str:
                 _ctx.loader.save(_ctx.config)
                 return call.ok(
                     0,
-                    f"Project '{name}' re-activated (was previously removed).\n"
-                    f"  Configuration preserved. Run index_log_file or reindex to populate data.",
+                    f"Project '{name}' re-activated (was marked as removed). Its sources are kept.",
                 )
         return call.error(f"Error: Project '{name}' already exists. Use a different name.")
 
@@ -201,6 +201,9 @@ def _add_file_sync(file_path: str, project: str) -> str:
     if project_config is None:
         return call.error(f"Error: Project '{project}' not found. Use list_projects() to see available projects.")
 
+    if project_config.removed:
+        return call.error(removed_project_text(project))
+
     collection = _ctx.store.get_collection(project)
     if collection is None:
         return call.error(f"Error: Project '{project}' has no index. Run the indexer first.")
@@ -327,6 +330,9 @@ def _add_folder_sync(folder_path: str, project: str, pattern: str = "**/*") -> s
 
     if project_config is None:
         return call.error(f"Error: Project '{project}' not found. Use list_projects() to see available projects.")
+
+    if project_config.removed:
+        return call.error(removed_project_text(project))
 
     collection = _ctx.store.get_collection(project)
     if collection is None:
@@ -491,7 +497,7 @@ def _add_pattern_sync(
         return call.error(f"Error: Project '{project}' not found. Use list_projects() to see available projects.")
 
     if project_config.removed:
-        return call.error(f"Error: Project '{project}' is marked as removed. Re-add it first with add_project().")
+        return call.error(removed_project_text(project))
 
     collection = _ctx.store.get_collection(project)
     if collection is None:
@@ -609,14 +615,15 @@ def _add_pattern_sync(
 @guard_tool
 def remove_project(name: str) -> str:
     """
-    Remove a project from the RAG index. Deletes all indexed chunks and marks
-    the project as removed in config.yaml (preserving configuration for future re-add).
+    Remove a project from the RAG MCP server: marks it as removed in config.yaml.
+    Its configuration and its index are kept, so add_project re-activates it.
+    The index is deleted only by clear_project_index.
 
     Args:
         name: Project name to remove (e.g., "my_logs")
 
     Returns:
-        Confirmation of removal with chunk count deleted.
+        Confirmation of removal with the chunk count kept.
     """
     call = ToolCall("remove_project", {"name": name})
 
@@ -635,38 +642,37 @@ def remove_project(name: str) -> str:
     if project_config is None:
         return call.error(f"Error: Project '{name}' not found. Use list_projects() to see available projects.")
 
-    # Delete the ChromaDB collection
-    chunks_deleted = 0
+    # The index is kept (config_loader.project_state): only count it.
+    chunks_kept = 0
     try:
         collection = _ctx.store.get_collection(name)
         if collection is not None:
-            chunks_deleted = collection.count()
-            _ctx.store.delete_collection(name)
+            chunks_kept = collection.count()
     except Exception as e:
-        print(f"[remove_project] Error deleting collection: {e}", file=sys.stderr)
+        print(f"[remove_project] Could not count the chunks of the index: {e}", file=sys.stderr)
 
-    # Mark as removed (soft-delete — preserve config for future re-add)
     project_config.removed = True
-
-    # Save config
     try:
         _ctx.loader.save(_ctx.config)
     except Exception as e:
-        return call.error(f"Collection deleted ({chunks_deleted} chunks) but failed to update config.yaml: {e}")
+        project_config.removed = False
+        return call.error(f"Error: failed to update config.yaml: {e}")
 
     return call.ok(
-        chunks_deleted,
-        f"Project '{name}' removed successfully.\n"
-        f"  Chunks deleted: {chunks_deleted}\n"
-        f"  Config updated: marked as removed (configuration preserved)",
+        chunks_kept,
+        f"Project '{name}' removed from the RAG MCP server.\n"
+        f"  Index kept: {chunks_kept} chunks (not searchable while removed)\n"
+        f"  Config: marked as removed (configuration preserved)\n"
+        f"  To delete the index: clear_project_index('{name}')",
     )
 
 
 @guard_tool
 def clear_project_index(name: str) -> str:
     """
-    Clear all indexed data for a project without removing it from config.yaml.
-    The project remains configured and can be re-indexed later.
+    Clear all indexed data for a project without changing config.yaml. Works
+    for active and removed projects, and for an index whose project is no
+    longer in config.yaml.
 
     Args:
         name: Project name to clear (e.g., "my_logs")
@@ -681,15 +687,16 @@ def clear_project_index(name: str) -> str:
 
     name = name.strip()
 
-    # Verify project exists in config
-    project_exists = any(p.name == name for p in _ctx.config.projects)
-    if not project_exists:
-        return call.error(f"Error: Project '{name}' not found. Use list_projects() to see available projects.")
+    from rag_mcp.config_loader import PROJECT_NOT_CONFIGURED, project_state
+
+    configured = project_state(_ctx.config, name) != PROJECT_NOT_CONFIGURED
 
     # Delete the ChromaDB collection
     chunks_deleted = 0
     try:
         collection = _ctx.store.get_collection(name)
+        if collection is None and not configured:
+            return call.error(f"Error: Project '{name}' not found in config.yaml or in the index.")
         if collection is not None:
             chunks_deleted = collection.count()
             _ctx.store.delete_collection(name)
@@ -700,7 +707,11 @@ def clear_project_index(name: str) -> str:
         chunks_deleted,
         f"Index cleared for project '{name}'.\n"
         f"  Chunks deleted: {chunks_deleted}\n"
-        f"  Project remains in config.yaml (ready for re-indexing).",
+        + (
+            "  Project remains in config.yaml (ready for re-indexing)."
+            if configured else
+            "  The project is not in config.yaml."
+        ),
     )
 
 

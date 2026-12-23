@@ -105,7 +105,16 @@ def make_ctx(
 
     ``collection``: what ``store.get_collection(<any name>)`` returns (None = "not found").
     ``list_collections``: what ``store.list_collections()`` returns (default: empty).
+    ``projects``: the config projects. Left out while a collection exists, the
+    projects ``p``, ``proj`` and one per listed collection are configured, so
+    the tools search them (config_loader.project_state).
     """
+    if projects is None and (collection is not None or list_collections):
+        names = ["p", "proj"] + [m.name[len("rag_"):] for m in (list_collections or [])]
+        projects = [
+            ProjectConfig(name=n, description="", base_path=str(tmp_path))
+            for n in dict.fromkeys(names)
+        ]
     config = AppConfig(
         embedding=EmbeddingConfig(model="m"),
         storage=StorageConfig(path=str(tmp_path / "data")),
@@ -250,7 +259,7 @@ ERROR_PATHS: list[Row] = [
     ("management", "_add_pattern_sync", "add_pattern", {"project": "p", "pattern": "*.md", "type": "bogus"}, lambda t, m: make_ctx(t), "type must be one of"),
     ("management", "_add_pattern_sync", "add_pattern", {"project": "nope", "pattern": "*.md"}, lambda t, m: make_ctx(t), "Project 'nope' not found"),
     ("management", "_add_pattern_sync", "add_pattern", {"project": "proj", "pattern": "*.md"},
-     lambda t, m: make_ctx(t, projects=[_project(t, removed=True)]), "is marked as removed"),
+     lambda t, m: make_ctx(t, projects=[_project(t, removed=True)]), "is removed (removed: true in config.yaml)"),
     ("management", "_add_pattern_sync", "add_pattern", {"project": "proj", "pattern": "*.md"},
      lambda t, m: make_ctx(t, projects=[_project(t)]), "has no index"),
     # ---- management.remove_project (3) ----
@@ -259,7 +268,7 @@ ERROR_PATHS: list[Row] = [
     ("management", "remove_project", "remove_project", {"name": "proj"},
      lambda t, m: _with(make_ctx(t, projects=[_project(t)], collection=_collection(["a"])),
                         lambda c: setattr(c.loader.save, "side_effect", OSError("ro"))),
-     "Collection deleted (1 chunks) but failed to update config.yaml: ro"),
+     "Error: failed to update config.yaml: ro"),
     # ---- management.clear_project_index (3) ----
     ("management", "clear_project_index", "clear_project_index", {"name": " "}, lambda t, m: make_ctx(t), "name is required"),
     ("management", "clear_project_index", "clear_project_index", {"name": "nope"}, lambda t, m: make_ctx(t), "Project 'nope' not found"),
@@ -289,7 +298,7 @@ ERROR_PATHS: list[Row] = [
     ("logs", "_index_log_file_sync", "index_log_file", {"file": "a.log", "project": ""}, lambda t, m: make_ctx(t), "project is required"),
     ("logs", "_index_log_file_sync", "index_log_file", {"file": "a.log", "project": "nope"}, lambda t, m: make_ctx(t), "Project 'nope' not found"),
     ("logs", "_index_log_file_sync", "index_log_file", {"file": "a.log", "project": "proj"},
-     lambda t, m: make_ctx(t, projects=[_project(t, removed=True)]), "is marked as removed"),
+     lambda t, m: make_ctx(t, projects=[_project(t, removed=True)]), "is removed (removed: true in config.yaml)"),
     ("logs", "_index_log_file_sync", "index_log_file", {"file": "a.log", "project": "proj"},
      lambda t, m: make_ctx(t, projects=[_project(t)]), "has no log-type sources"),
     ("logs", "_index_log_file_sync", "index_log_file", {"file": "a.log", "project": "proj", "time_from": "14h"},
@@ -768,7 +777,7 @@ def test_index_log_file_end_to_end_with_real_pipeline(tmp_path, monkeypatch, cap
 def test_compare_projects_emits_nested_search_docs_and_always_zero_results(tmp_path, monkeypatch, capsys):
     """Documented in OBSERVABILITY.md (Nesting / result_count): compare_projects reports
     result_count 0 even when both nested searches hit."""
-    ctx = make_ctx(tmp_path, collection=_collection(["c1", "c2"]))
+    ctx = make_ctx(tmp_path, projects=[_project(tmp_path, "a"), _project(tmp_path, "b")], collection=_collection(["c1", "c2"]))
     monkeypatch.setattr(search, "_ctx", ctx)
     monkeypatch.setattr(documents, "_ctx", ctx)
 
@@ -805,7 +814,7 @@ def _error_texts_without_error_prefix() -> set[str]:
 def test_every_error_text_without_error_prefix_is_named_in_the_doc():
     """OBSERVABILITY.md lists the error texts that don't start with 'Error:' — keep it complete."""
     phrases = _error_texts_without_error_prefix()
-    assert phrases == {"No indexed collections found", "No code or doc/spec files found in", "Collection deleted"}
+    assert phrases == {"No indexed collections found", "No code or doc/spec files found in"}
     doc = (_REPO_ROOT / "doc" / "OBSERVABILITY.md").read_text(encoding="utf-8")
     for phrase in phrases:
         assert phrase in doc, f"error text {phrase!r} is outcome=error but not named in OBSERVABILITY.md"

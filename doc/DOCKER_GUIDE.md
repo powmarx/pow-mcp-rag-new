@@ -117,8 +117,8 @@ on the next indexer run when files appear.
 ### Removing a project
 
 Use the MCP tools from Kiro chat (easiest):
-> "Remove the my-service project from the RAG"
-> "Clear the index for my-service" (keeps it in config)
+> "Remove the my-service project from the RAG" (stops searching it, keeps its index)
+> "Clear the index for my-service" (deletes the index, keeps the config)
 
 These call `remove_project` / `clear_project_index` against the running server, which writes
 to the shared volume. Alternatively, edit `config.yaml` inside the volume directly (see

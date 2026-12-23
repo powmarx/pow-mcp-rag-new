@@ -77,13 +77,13 @@ rag-mcp index --add-pattern --project NAME --pattern GLOB [--type TYPE] [--descr
 
 | Flag | Effect |
 |---|---|
-| `--project NAME` | Restrict the operation to one project (by exact `name` in `config.yaml`). Combine with `--reset`, `--estimate`, `--convert-pdfs`, `--add-folder`, or `--add-pattern` (target project). |
+| `--project NAME` | Restrict the operation to one project (by exact `name` in `config.yaml`). Combine with `--reset`, `--estimate`, `--convert-pdfs`, `--add-folder`, or `--add-pattern` (target project). A project marked `removed: true` still runs when named, with a warning. Without `--project`, removed projects are skipped. |
 | `--reset` | Delete the project's existing ChromaDB collection before indexing (full re-index instead of incremental). |
 | `--prune` | Remove indexed chunks whose source file no longer exists on disk. Does not add or update anything. |
 | `--estimate` | Scan and chunk files (no embeddings, no writes) to report file count, estimated chunk count, and projected DB size per project and in total. |
 | `--list-projects` | List indexed projects with description and indexed chunk count, then exit. Read-only; same output as the `list_projects` MCP tool. Loads no embedding model and ignores other flags. |
 | `--convert-pdfs` | Convert PDF sources to Markdown ahead of indexing (normally done automatically, on demand, during indexing — this flag runs it standalone). Combine with `--project` to scope to one project, or `--path DIR` to convert an arbitrary directory instead of a configured project. |
-| `--add-project` | Auto-detect the tech stack/file layout under `--path` (or the current directory if omitted) and append a new project entry to `config.yaml`. Requires `--name`. Does not index — run `rag-mcp index --project NAME` afterward. |
+| `--add-project` | Auto-detect the tech stack/file layout under `--path` (or the current directory if omitted) and append a new project entry to `config.yaml`. Requires `--name`. Does not index — run `rag-mcp index --project NAME` afterward. A name marked `removed: true` is re-activated instead, and its sources are kept. |
 | `--add-folder` | Index all files matching `--pattern` (default `**/*`) inside `--path` into the existing project named by `--project`, and persist the resulting pattern in `config.yaml` for future re-indexing. `--path` must be inside that project's `base_path`. Indexes immediately (unlike `--add-project`). |
 | `--add-pattern` | Add a glob `--pattern` (relative to the project's `base_path`) to the existing project named by `--project`, indexing any currently-matching files immediately. If no files match yet, the pattern is still persisted and picked up on a future run. Optional `--type` (`source`\|`header`\|`documentation`\|`config`, default `documentation`) and `--description`. |
 | `--name NAME` | Project name — required with `--add-project`. |

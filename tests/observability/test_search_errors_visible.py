@@ -178,12 +178,15 @@ def test_clear_project_index_reports_a_failed_delete(use_ctx):
     assert management.clear_project_index("p") == "Error deleting collection: locked"
 
 
-def test_remove_project_still_marks_removed_when_the_delete_fails(use_ctx, capsys):
+def test_remove_project_keeps_the_index(use_ctx, capsys):
+    """Removing never deletes the index (config_loader.project_state), so a
+    store that cannot delete does not matter."""
     ctx = use_ctx(_mgmt_ctx(RuntimeError("locked")))
     out = management.remove_project("p")
-    assert out.startswith("Project 'p' removed successfully.")
+    assert out.startswith("Project 'p' removed from the RAG MCP server.\n  Index kept: 7 chunks")
     assert ctx.config.projects[0].removed is True
-    assert "[remove_project] Error deleting collection: locked" in capsys.readouterr().err
+    ctx.store.delete_collection.assert_not_called()
+    assert "[remove_project]" not in capsys.readouterr().err
 
 
 # ---------------------------------------------------------------------------
@@ -292,7 +295,6 @@ def test_search_logs_partial_failure_lists_the_failed_collection(use_ctx):
 
 def _list_ctx(collections, open_fails=()):
     ctx = _ctx(collections, open_fails)
-    ctx.config.projects = []
     for c in collections:
         c.count = MagicMock(return_value=len(c.docs))
     return ctx

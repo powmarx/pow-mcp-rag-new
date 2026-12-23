@@ -13,7 +13,15 @@ from rag_mcp.log.timestamps import (
     parse_time_filter,
 )
 from rag_mcp.tools import ToolContext
-from rag_mcp.tools.helpers import ToolCall, guard_tool, stamp_rejection, write_rejection
+from rag_mcp.tools.helpers import (
+    ToolCall,
+    accessible_collections,
+    guard_tool,
+    open_project_collection,
+    removed_project_text,
+    stamp_rejection,
+    write_rejection,
+)
 from rag_mcp.tools.search_diagnostics import (
     SearchDiagnostics,
     collection_name,
@@ -320,17 +328,19 @@ def _search_logs_sync(
     failed: list[str] = []
     if project:
         try:
-            collection = _ctx.store.get_collection(project)
+            collection, access_error = open_project_collection(
+                _ctx, project, f"Error: Project '{project}' not found. Use list_projects() to see available projects."
+            )
         except Exception as e:
             # Not "not found": the store failed (P0-3(b)2).
             name = f"{_ctx.config.storage.collection_prefix}_{project}"
             diag.record("get_collection", name, e, project=project)
             return call.error(diag.all_failed_text("search_logs", [name]))
-        if collection is None:
-            return call.error(f"Error: Project '{project}' not found. Use list_projects() to see available projects.")
+        if access_error:
+            return call.error(access_error)
         collections_to_search = [(project, collection)]
     else:
-        collections_meta = _ctx.store.list_collections()
+        collections_meta = accessible_collections(_ctx)
         prefix = _ctx.config.storage.collection_prefix
         collections_to_search = []
         for col_meta in collections_meta:
@@ -521,7 +531,7 @@ def _index_log_file_sync(
         return call.error(f"Error: Project '{project}' not found. Use list_projects() to see available projects.")
 
     if project_config.removed:
-        return call.error(f"Error: Project '{project}' is marked as removed. Re-add it first with add_project().")
+        return call.error(removed_project_text(project))
 
     # Find log sources in the project
     log_sources = [s for s in project_config.sources if s.type == "log"]

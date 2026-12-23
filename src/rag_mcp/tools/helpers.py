@@ -245,3 +245,63 @@ def write_rejection(store, collection, exc: BaseException) -> str | None:
     if dimension_rejection(exc) is None:
         return None
     return f"Error: {store.as_stamp_error(collection, exc)}"
+
+
+# ---------------------------------------------------------------------------
+# Project access (config_loader.project_state)
+# ---------------------------------------------------------------------------
+
+
+def removed_project_text(name: str) -> str:
+    return (
+        f"Error: Project '{name}' is removed (removed: true in config.yaml) and is not searchable. "
+        f"Re-activate it with add_project or by deleting the removed line."
+    )
+
+
+def not_configured_project_text(name: str) -> str:
+    return (
+        f"Error: Project '{name}' has an index but is not in config.yaml, so it is not searchable. "
+        f"Add it with add_project, or delete its index with clear_project_index."
+    )
+
+
+def open_project_collection(ctx, project: str, not_found: str):
+    """``(collection, None)`` for an active project, else ``(None, error text)``.
+
+    A removed project is refused before the store is asked. Store errors
+    propagate, so callers keep their own handling of a failing store.
+    """
+    from rag_mcp.config_loader import PROJECT_NOT_CONFIGURED, PROJECT_REMOVED, project_state
+
+    state = project_state(ctx.config, project)
+    if state == PROJECT_REMOVED:
+        return None, removed_project_text(project)
+    collection = ctx.store.get_collection(project)
+    if collection is None:
+        return None, not_found
+    if state == PROJECT_NOT_CONFIGURED:
+        return None, not_configured_project_text(project)
+    return collection, None
+
+
+def split_accessible(config, collections_meta):
+    """``(accessible, hidden)``: the collections of active projects, and
+    ``(project, state)`` for the others, in store order."""
+    from rag_mcp.config_loader import PROJECT_ACTIVE, project_state
+
+    prefix = f"{config.storage.collection_prefix}_"
+    accessible, hidden = [], []
+    for meta in collections_meta:
+        project = meta.name[len(prefix):] if meta.name.startswith(prefix) else meta.name
+        state = project_state(config, project)
+        if state == PROJECT_ACTIVE:
+            accessible.append(meta)
+        else:
+            hidden.append((project, state))
+    return accessible, hidden
+
+
+def accessible_collections(ctx):
+    """The collection metadata of the active projects only."""
+    return split_accessible(ctx.config, ctx.store.list_collections())[0]

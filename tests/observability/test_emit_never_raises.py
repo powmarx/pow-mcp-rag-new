@@ -17,6 +17,7 @@ import json
 import sys
 import time
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
@@ -201,6 +202,8 @@ def test_real_tool_returns_its_text_with_broken_stderr(log_file, monkeypatch):
     }
     ctx = MagicMock()
     ctx.store.get_collection.return_value = col
+    # The project is configured (config_loader.project_state).
+    ctx.config.projects = [SimpleNamespace(name="proj", removed=False)]
     monkeypatch.setattr(search_mod, "_ctx", ctx)
     monkeypatch.setattr(sys, "stderr", _RaisingStream(BrokenPipeError(errno.EPIPE, "Broken pipe")))
 

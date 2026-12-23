@@ -19,6 +19,7 @@ import json
 import sys
 import time
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
@@ -65,6 +66,8 @@ def ctx(monkeypatch):
     c.embedding_gen.encode_query.return_value = [0.0, 0.0, 0.0]
     c.config.reranker.enabled = False
     c.config.storage.collection_prefix = "rag"
+    # rag_a, the collection these tests list, belongs to a configured project.
+    c.config.projects = [SimpleNamespace(name="a", removed=False, description="")]
     c.reindex_in_progress.return_value = False
     monkeypatch.setattr(search, "_ctx", c)
     return c
