@@ -20,8 +20,8 @@ Running `rag-mcp` with no arguments is equivalent to `rag-mcp index`.
 Starts the MCP server. Defaults to stdio transport (what Kiro / VS Code launch via `mcp.json`).
 
 ```bash
-rag-mcp serve                  # stdio transport, background reindex on startup
-rag-mcp serve --no-reindex     # stdio transport, skip background reindex
+rag-mcp serve                  # stdio transport, no re-index at startup
+rag-mcp serve --reindex        # stdio transport, re-index changed files in the background after startup
 rag-mcp serve --http           # Streamable HTTP transport instead of stdio
 rag-mcp serve --http --port 8080
 rag-mcp serve --list-tools     # print the tool list and exit (health check)
@@ -29,7 +29,8 @@ rag-mcp serve --list-tools     # print the tool list and exit (health check)
 
 | Flag | Effect |
 |---|---|
-| `--no-reindex` | Skip the background reindex thread on startup. Faster startup; index only reflects the last explicit `rag-mcp index` run. Recommended when the MCP client has a short connection timeout, or when multiple processes could write to the same index concurrently (e.g. a shared/hosted index). |
+| `--reindex` | Re-index changed files of every project in the background after startup. Projects with `auto_reindex: false` or `removed: true` are skipped, and the server answers tool calls while it runs. Off by default because there is no lock: two servers on the same index (two MCP clients, or a server and `rag-mcp index`) would write to it at the same time. |
+| `--no-reindex` | Accepted so that older `mcp.json` files keep working. It changes nothing, because the server does not re-index at startup by default. |
 | `--http` | Run Streamable HTTP transport instead of stdio. For MCP clients that connect over HTTP (e.g. Odysseus) rather than launching a subprocess. |
 | `--port N` | Port for `--http` mode (default: `8000`). If busy, auto-increments to the next free port in range `N`–`N+9` and logs the actual port used. |
 | `--list-tools` | Print the available MCP tool list (name, params, first line of description) and exit. Useful as a health check without needing an MCP client. |

@@ -66,9 +66,10 @@ Restart Kiro — the RAG is ready.
 > To use a custom name, run `setup-docker.bat --server-name my-rag` or pass `--server-name` to
 > `scripts/setup_mcp_config.py` directly.
 
-> **Why `--no-reindex`?** The ChromaDB index lives in the shared `rag-mcp-data` volume.
-> If the server auto-reindexed on every Kiro startup, concurrent writers would risk
-> corrupting the index. Indexing is an explicit, separate step — see [Managing the Index](#managing-the-index).
+> **Why `--no-reindex`?** The server no longer re-indexes at startup, so the flag changes nothing.
+> The generated entry keeps it so that it also works with images built before this change.
+> The ChromaDB index lives in the shared `rag-mcp-data` volume, and indexing is an explicit,
+> separate step — see [Managing the Index](#managing-the-index).
 
 ### What gets indexed
 
@@ -230,8 +231,8 @@ http://host.docker.internal:8000/mcp
 > Use `localhost:8000` from the host machine or any non-containerized MCP client.
 
 The HTTP server uses **Streamable HTTP transport** (the current MCP standard), which Odysseus
-and other modern MCP clients support natively. The `--no-reindex` flag is recommended to avoid
-startup delays — run the indexer separately when you want to refresh the index.
+and other modern MCP clients support natively. The server does not re-index at startup, so it
+starts without that delay. Run the indexer separately when you want to refresh the index.
 
 ## Log Indexing
 
@@ -355,7 +356,7 @@ docker run -d --name rag-mcp-http \
 
 | Flag | Effect |
 |------|--------|
-| `--no-reindex` | Skip background reindex on startup (recommended for Docker — use explicit indexer runs instead) |
+| `--no-reindex` | Accepted for older configs and changes nothing: the server does not re-index at startup. Use explicit indexer runs to refresh the index. |
 | `--http` | Run Streamable HTTP transport instead of stdio (for Odysseus and other HTTP MCP clients) |
 | `--port N` | Port for `--http` mode (default: 8000). Auto-increments to next free port if busy. |
 | `--lock-timeout N` | Max wait time (seconds) for embedding lock during reindex (default: 30) |
