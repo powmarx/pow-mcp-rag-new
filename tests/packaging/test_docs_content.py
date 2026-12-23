@@ -27,7 +27,7 @@ PIP_INSTALL_GUIDE_PATH = REPO_ROOT / "doc" / "PIP_INSTALL_GUIDE.md"
         "uvx --from pow-rag-mcp",
         "uv tool install pow-rag-mcp",
         "pip install pow-rag-mcp",
-        ">=3.11",
+        ">=3.12",
     ],
     ids=[
         "distribution_name",

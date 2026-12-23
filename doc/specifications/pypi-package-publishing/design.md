@@ -78,7 +78,7 @@ Changes only, no new build system:
 |---|---|---|
 | `project.name` | `"rag-mcp"` | `"pow-rag-mcp"` |
 | `project.license` | `{ text = "Proprietary" }` | `"Apache-2.0"` (SPDX string form) |
-| `project.classifiers` | *(absent)* | Development status, license, and one `Programming Language :: Python :: 3.<minor>` entry per minor version covered by `requires-python` (currently `>=3.11`, so `3.11`, `3.12`, `3.13`, ... kept in sync manually as `requires-python` changes) |
+| `project.classifiers` | *(absent)* | Development status, license, and one `Programming Language :: Python :: 3.<minor>` entry per minor version covered by `requires-python` (currently `>=3.12`, so `3.12`, `3.13`, ... kept in sync manually as `requires-python` changes) |
 | `project.readme` | `"README.md"` | unchanged value, but combined with `license` migrating off the legacy `license.text`/classifier-license duality that setuptools warns about |
 | `project.scripts` | `rag-mcp = "rag_mcp.cli:main"` | **unchanged** |
 | `[tool.setuptools.packages.find]` | `where = ["src"]` | **unchanged** — `rag_mcp` import package is untouched |

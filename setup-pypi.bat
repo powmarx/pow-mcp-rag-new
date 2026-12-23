@@ -56,7 +56,7 @@ set PYTHON=C:\Python313\python.exe
 if not exist "%PYTHON%" (
     where python >nul 2>&1
     if errorlevel 1 (
-        echo ERROR: Python not found. Install Python 3.11+ and try again.
+        echo ERROR: Python not found. Install Python 3.12+ and try again.
         pause
         exit /b 1
     )

@@ -19,7 +19,7 @@ correctness against cost.
     - Add Trove classifiers: one Development Status classifier, one
       `"License :: OSI Approved :: Apache Software License"` classifier, and one
       `"Programming Language :: Python :: 3.<minor>"` classifier per minor version permitted by
-      `requires-python` (currently `>=3.11` → 3.11, 3.12, 3.13)
+      `requires-python` (currently `>=3.12` → 3.12, 3.13)
     - Leave `project.scripts`, `[tool.setuptools.packages.find]`, and all other tables unchanged
     - _Requirements: 1.1, 1.2, 1.3, 2.2, 2.3, 3.1, 3.2, 3.3_
     - Model: Qwen3 Coder Next (static metadata field edits, no branching logic; 0.05x credit)

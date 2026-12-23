@@ -21,7 +21,7 @@ if command -v python3 &> /dev/null; then
 elif command -v python &> /dev/null; then
     PYTHON="python"
 else
-    echo "ERROR: Python not found. Install Python 3.10+ and try again."
+    echo "ERROR: Python not found. Install Python 3.12+ and try again."
     exit 1
 fi
 

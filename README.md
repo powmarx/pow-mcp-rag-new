@@ -14,7 +14,7 @@ Supports multiple tech stacks: C/C++, Python, Go, C#, Node.js/TypeScript.
 
 **Distribution name:** `pow-rag-mcp` (unrelated to `rag-mcp` or `rag-mcp-server` packages).
 
-**Minimum Python version:** `3.11` (matches `requires-python = ">=3.11"` in `pyproject.toml`).
+**Minimum Python version:** `3.12` (matches `requires-python = ">=3.12"` in `pyproject.toml`).
 
 Three deployment modes:
 - **Docker** (Phase 1) — zero local Python needed; server runs in a container

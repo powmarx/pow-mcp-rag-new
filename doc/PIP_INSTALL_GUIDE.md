@@ -29,7 +29,7 @@ the public `pypi.org` index.
 > Whichever install method you pick below, the command you run afterwards is always `rag-mcp`
 > (the console script name is unchanged).
 
-**Minimum Python version:** `3.11` (matches `requires-python` in `pyproject.toml`).
+**Minimum Python version:** `3.12` (matches `requires-python` in `pyproject.toml`).
 
 ### Option 1: One-off execution with `uvx`
 

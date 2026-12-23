@@ -136,15 +136,7 @@ narwhals==2.24.0
     # via scikit-learn
 networkx==3.6.1
     # via torch
-numpy==2.4.6 ; python_full_version < '3.12'
-    # via
-    #   chromadb
-    #   onnxruntime
-    #   scikit-learn
-    #   scipy
-    #   sentence-transformers
-    #   transformers
-numpy==2.5.1 ; python_full_version >= '3.12'
+numpy==2.5.1
     # via
     #   chromadb
     #   onnxruntime
@@ -266,11 +258,7 @@ safetensors==0.8.0
     # via transformers
 scikit-learn==1.9.0
     # via sentence-transformers
-scipy==1.17.1 ; python_full_version < '3.12'
-    # via
-    #   scikit-learn
-    #   sentence-transformers
-scipy==1.18.0 ; python_full_version >= '3.12'
+scipy==1.18.0
     # via
     #   scikit-learn
     #   sentence-transformers

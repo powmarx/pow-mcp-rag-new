@@ -7,13 +7,12 @@ name = "pow-rag-mcp"
 version = "1.2.1"
 description = "Local RAG MCP server for code and documentation"
 readme = "README.md"
-requires-python = ">=3.11"
+requires-python = ">=3.12"
 license = "Apache-2.0"
 keywords = ["mcp", "rag", "documentation", "semantic-search"]
 
 classifiers = [
     "Development Status :: 4 - Beta",
-    "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
 ]
