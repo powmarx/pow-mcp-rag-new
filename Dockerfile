@@ -2,10 +2,14 @@
 # Multi-stage build for rag-mcp MCP server.
 #
 # Stage 1 (builder): installs the exact versions pinned in uv.lock into
-#   /opt/venv (CPU torch, no dev extras), then downloads the embedding and
-#   reranker models.
-# Stage 2 (runtime): copies /opt/venv, the model cache and the app code into a
-#   fresh slim image — no uv, no compilers, no test deps.
+#   /opt/venv (CPU torch, no dev extras), downloads the embedding and
+#   reranker models, then installs the project itself into /opt/venv as a
+#   wheel. The project comes last, so a code change does not invalidate the
+#   dependency and model layers.
+# Stage 2 (runtime): copies /opt/venv, the model cache, the server.py and
+#   indexer.py shims, config/ and scripts/ into a fresh slim image — no uv,
+#   no compilers, no test deps. The code runs from /opt/venv, so the
+#   rag-mcp command and python server.py / indexer.py run the same code.
 #
 #   Build:  docker build -t rag-mcp:latest .
 #   Index:  docker compose run --rm indexer
@@ -43,6 +47,14 @@ RUN uv sync --locked --no-install-project --no-cache
 RUN python -c "from sentence_transformers import SentenceTransformer; SentenceTransformer('${EMBED_MODEL}')" \
  && python -c "from sentence_transformers import CrossEncoder; CrossEncoder('${RERANK_MODEL}')"
 
+# The project itself, after the models so a code change keeps their layer.
+# --no-editable: a wheel in /opt/venv. An editable install would point at
+# /build, which the runtime stage does not have.
+COPY README.md LICENSE MANIFEST.in ./
+COPY src/ ./src/
+COPY scripts/ ./scripts/
+RUN uv sync --locked --no-editable --no-cache
+
 # ---------------------------------------------------------------------------
 # Stage 2 — runtime
 # ---------------------------------------------------------------------------
@@ -67,10 +79,11 @@ COPY --from=builder /opt/venv /opt/venv
 # Copy baked HF model cache.
 COPY --from=builder /opt/hf-cache /opt/hf-cache
 
-# Application code — server/indexer runtime plus setup scripts (used by
-# setup-docker.bat/.sh at first-run time: discovery + mcp.json generation).
+# The code is in /opt/venv. server.py and indexer.py are the shims that
+# mcp.json entries and documented commands run (python server.py, python
+# indexer.py). config/ holds the template the entrypoint seeds, scripts/
+# the setup helpers that setup-docker.bat/.sh run in the image.
 COPY server.py indexer.py ./
-COPY src/ ./src/
 COPY config/ ./config/
 COPY scripts/ ./scripts/
 COPY docker/entrypoint.sh /usr/local/bin/entrypoint.sh
@@ -80,6 +93,5 @@ VOLUME ["/app/data", "/projects"]
 EXPOSE 8000
 
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
-# --no-reindex, like docker-compose.yml and the mcp.json that setup-docker
-# writes: indexing is the indexer service's job, not every server start's.
-CMD ["python", "server.py", "--no-reindex"]
+# The server does not re-index at startup: indexing is the indexer service's job.
+CMD ["rag-mcp", "serve"]

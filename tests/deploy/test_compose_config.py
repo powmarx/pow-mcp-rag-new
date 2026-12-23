@@ -1,8 +1,9 @@
 """Spec docker-deploy-hardening, task 7.5: docker-compose.yml and the Dockerfile.
 
 The static tests read the files and need no daemon: one declared data volume
-mounted at /app/data by every service, a default for every variable, the
-servers started with --no-reindex, and no leftover pip uninstall step. The
+mounted at /app/data by every service, a default for every variable, every
+service running the installed rag-mcp command, the project installed as a
+wheel after the models, and no leftover pip uninstall step. The
 ``docker`` tests ask ``docker compose`` itself and are skipped without a
 daemon (tests/conftest.py).
 """
@@ -53,16 +54,63 @@ def test_every_variable_has_an_inline_default():
         assert ":-" in ref, f"${{{ref}}} has no default"
 
 
-@pytest.mark.parametrize("service", ["server", "server-http"])
-def test_the_compose_servers_do_not_reindex_on_start(service):
-    assert "--no-reindex" in _compose()["services"][service]["command"]
+@pytest.mark.parametrize(
+    "service, command",
+    [("indexer", ["rag-mcp", "index"]), ("server", ["rag-mcp", "serve"]), ("server-http", ["rag-mcp", "serve", "--http"])],
+)
+def test_the_compose_services_run_the_rag_mcp_command(service, command):
+    """The server does not re-index at startup without --reindex, so no
+    --no-reindex is needed."""
+    assert _compose()["services"][service]["command"] == command
 
 
-def test_the_dockerfile_cmd_does_not_reindex_on_start():
+def test_the_dockerfile_cmd_runs_rag_mcp_serve():
     """R6.9: a plain ``docker run`` of the image starts the server the way
-    compose and mcp.json do."""
+    compose does."""
     cmds = [line for line in (_REPO / "Dockerfile").read_text(encoding="utf-8").splitlines() if line.startswith("CMD ")]
-    assert cmds == ['CMD ["python", "server.py", "--no-reindex"]']
+    assert cmds == ['CMD ["rag-mcp", "serve"]']
+
+
+def _stages() -> dict[str, list[str]]:
+    """Dockerfile instructions per stage name (continuation lines joined)."""
+    text = (_REPO / "Dockerfile").read_text(encoding="utf-8").replace("\\\n", " ")
+    stages: dict[str, list[str]] = {}
+    current = None
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("FROM "):
+            current = line.split(" AS ")[-1]
+            stages[current] = []
+        elif current is not None:
+            stages[current].append(line)
+    return stages
+
+
+def test_the_project_is_installed_as_a_wheel_after_the_models():
+    """An editable install would point at /build, which the runtime stage
+    lacks. Installing after the model download keeps that layer cached when
+    only the code changes."""
+    builder = _stages()["builder"]
+    install = builder.index("RUN uv sync --locked --no-editable --no-cache")
+    models = next(i for i, line in enumerate(builder) if "SentenceTransformer(" in line)
+    copy_src = builder.index("COPY src/ ./src/")
+    deps = builder.index("RUN uv sync --locked --no-install-project --no-cache")
+    assert deps < models < copy_src < install
+
+
+def test_the_runtime_runs_the_code_from_the_venv_and_keeps_the_shims():
+    runtime = _stages()["runtime"]
+    assert "COPY --from=builder /opt/venv /opt/venv" in runtime
+    assert not any(line.startswith("COPY src/") for line in runtime), "the code comes from /opt/venv"
+    assert "COPY server.py indexer.py ./" in runtime, "mcp.json entries and docs run python server.py / indexer.py"
+
+
+def test_the_build_context_keeps_the_readme():
+    """pyproject.toml names README.md as the readme, and *.md is ignored."""
+    lines = (_REPO / ".dockerignore").read_text(encoding="utf-8").splitlines()
+    assert lines.index("!README.md") > lines.index("*.md")
 
 
 def test_no_pip_uninstall_step_and_no_test_package_installed():
@@ -98,10 +146,10 @@ def test_real_validation():
 @pytest.mark.docker
 def test_documented_reindex_command():
     """R6.5, R6.7: ``docker compose run --rm indexer`` (printed by
-    setup-docker) names a service that runs indexer.py on the data volume."""
+    setup-docker) names a service that runs the indexer on the data volume."""
     run = _compose_cli("config", "--format", "json")
     assert run.returncode == 0, run.stderr
     indexer = json.loads(run.stdout)["services"]["indexer"]
-    assert indexer["command"] == ["python", "indexer.py"]
+    assert indexer["command"] == ["rag-mcp", "index"]
     targets = {v["target"]: v for v in indexer["volumes"]}
     assert targets[DATA_TARGET]["type"] == "volume"

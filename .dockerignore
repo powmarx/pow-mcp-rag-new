@@ -44,6 +44,8 @@ requirements-dev.txt
 indexer.log
 doc/
 *.md
+# pyproject.toml names it as the readme, so building the project needs it.
+!README.md
 
 # OS cruft
 Thumbs.db

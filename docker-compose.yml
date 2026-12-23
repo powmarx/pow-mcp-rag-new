@@ -19,7 +19,7 @@ services:
   indexer:
     build: .
     image: ${IMAGE_NAME:-rag-mcp}:${IMAGE_TAG:-latest}
-    command: ["python", "indexer.py"]
+    command: ["rag-mcp", "index"]
     volumes:
       - ${PROJECTS_DIR:-./projects}:/projects:ro
       - data:/app/data
@@ -30,7 +30,7 @@ services:
     image: ${IMAGE_NAME:-rag-mcp}:${IMAGE_TAG:-latest}
     stdin_open: true
     tty: false
-    command: ["python", "server.py", "--no-reindex"]
+    command: ["rag-mcp", "serve"]
     volumes:
       - ${PROJECTS_DIR:-./projects}:/projects:ro
       - data:/app/data
@@ -45,7 +45,7 @@ services:
   server-http:
     build: .
     image: ${IMAGE_NAME:-rag-mcp}:${IMAGE_TAG:-latest}
-    command: ["python", "server.py", "--http", "--no-reindex"]
+    command: ["rag-mcp", "serve", "--http"]
     ports:
       - "8000:8000"
     environment:

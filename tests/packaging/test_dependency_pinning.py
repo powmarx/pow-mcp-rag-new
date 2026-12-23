@@ -140,7 +140,7 @@ def test_a_missing_lock_fails(tmp_path, capsys):
 # The built image (R14.10), needs a Docker daemon
 # ---------------------------------------------------------------------------
 
-_IMAGE = os.environ.get("RAG_MCP_IMAGE", "rag-mcp-new-pip:latest")
+_IMAGE = os.environ.get("RAG_MCP_IMAGE", "rag-mcp:latest")
 
 
 def _docker(*args: str) -> subprocess.CompletedProcess:
