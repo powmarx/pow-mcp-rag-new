@@ -13,8 +13,8 @@ Usage:
     python setup_mcp_config.py --docker \
         --projects-dir <HOST_PROJECTS_DIR> \
         --repo-dir <HOST_REPO_DIR> \
-        [--image rag-mcp-new-pip:latest] \
-        [--data-volume rag-mcp-new-pip-data] \
+        [--image rag-mcp:latest] \
+        [--data-volume rag-mcp-data] \
         [--out <mcp.json path>]
 
     # pip/uvx mode (installed from a local or remote PyPI index):
@@ -99,8 +99,9 @@ def _docker_main():
     parser.add_argument("--docker", action="store_true")
     parser.add_argument("--server-name", default=None, help="MCP server key in mcp.json (default: from server_info.json)")
     parser.add_argument("--projects-dir", required=True, help="Host dir holding source repos (mounted at /projects)")
-    parser.add_argument("--image", default="rag-mcp-new-pip:latest")
-    parser.add_argument("--data-volume", default="rag-mcp-new-pip-data")
+    # Defaults: docker/defaults.env. The setup scripts always pass both.
+    parser.add_argument("--image", default="rag-mcp:latest")
+    parser.add_argument("--data-volume", default="rag-mcp-data")
     parser.add_argument("--out", default=None, help="mcp.json path (default: ~/.kiro/settings/mcp.json)")
     args = parser.parse_args()
 

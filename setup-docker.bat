@@ -11,8 +11,12 @@ REM   setup-docker.bat
 REM   setup-docker.bat --src D:\SomeOtherFolder
 REM   setup-docker.bat --repo D:\GitHub\pow-mcp-rag-new
 REM   setup-docker.bat --image my-rag
+REM   setup-docker.bat --data-volume my-rag-data
 REM   setup-docker.bat --server-name my-rag --src D:\Projects --image my-rag
-REM   setup-docker.bta --no-cache
+REM   setup-docker.bat --no-cache
+REM
+REM Default image, data volume and MCP server names: docker\defaults.env.
+REM --image without --data-volume uses <image>-data as the data volume.
 REM
 REM Env var fallbacks (used only if the matching flag isn't passed):
 REM   set SRC=D:\SomeOtherFolder
@@ -26,15 +30,16 @@ set "SCRIPT_DIR=%~dp0"
 if "%SCRIPT_DIR:~-1%"=="\" set "SCRIPT_DIR=%SCRIPT_DIR:~0,-1%"
 
 REM Parse optional arguments
-set "SERVER_NAME="
+set "SERVER_NAME_ARG="
 set "SRC_ARG="
 set "REPO_ARG="
 set "IMAGE_ARG="
+set "VOLUME_ARG="
 set NO_CACHE=0
 :parse_args
 if "%~1"=="" goto end_parse
 if /i "%~1"=="--server-name" (
-    set "SERVER_NAME=%~2"
+    set "SERVER_NAME_ARG=%~2"
     shift /1
     shift /1
     goto parse_args
@@ -53,6 +58,12 @@ if /i "%~1"=="--repo" (
 )
 if /i "%~1"=="--image" (
     set "IMAGE_ARG=%~2"
+    shift /1
+    shift /1
+    goto parse_args
+)
+if /i "%~1"=="--data-volume" (
+    set "VOLUME_ARG=%~2"
     shift /1
     shift /1
     goto parse_args
@@ -93,22 +104,45 @@ if not exist "%PROJECTS_ROOT%" (
     exit /b 1
 )
 
-REM Resolve IMAGE_NAME: --image overrides, else default "rag-mcp"
+REM Default names from docker\defaults.env (KEY=VALUE lines, # comments).
+set "DEFAULTS_FILE=%SCRIPT_DIR%\docker\defaults.env"
+if not exist "%DEFAULTS_FILE%" (
+    echo ERROR: Deployment names not found: %DEFAULTS_FILE%
+    pause
+    exit /b 1
+)
+for /f "usebackq eol=# tokens=1,* delims==" %%A in ("%DEFAULTS_FILE%") do set "DEF_%%A=%%B"
+
+REM Resolve the names: a flag overrides the default.
 if not "%IMAGE_ARG%"=="" (
     set "IMAGE_NAME=%IMAGE_ARG%"
 ) else (
-    set "IMAGE_NAME=rag-mcp"
+    set "IMAGE_NAME=%DEF_IMAGE_NAME%"
 )
-set "IMAGE_TAG=%IMAGE_NAME%:latest"
-set "DATA_VOLUME=%IMAGE_NAME%-data"
+set "IMAGE_TAG=%IMAGE_NAME%:%DEF_IMAGE_TAG%"
+if not "%VOLUME_ARG%"=="" (
+    set "DATA_VOLUME=%VOLUME_ARG%"
+) else if not "%IMAGE_ARG%"=="" (
+    set "DATA_VOLUME=%IMAGE_ARG%-data"
+) else (
+    set "DATA_VOLUME=%DEF_DATA_VOLUME%"
+)
+if not "%SERVER_NAME_ARG%"=="" (
+    set "SERVER_NAME=%SERVER_NAME_ARG%"
+) else (
+    set "SERVER_NAME=%DEF_MCP_SERVER_NAME%"
+)
 
 set "PROJECTS_FWD=%PROJECTS_ROOT:\=/%"
 set "REPO_FWD=%REPO_PATH:\=/%"
+set "MCP_JSON=%USERPROFILE%\.kiro\settings\mcp.json"
+set "FAILED_ARGS="
 
 echo Detected PROJECTS_ROOT: %PROJECTS_ROOT%
 echo Repo path:            %REPO_PATH%
 echo Image:                %IMAGE_TAG%
-echo Data volume:           %DATA_VOLUME%
+echo Data volume:          %DATA_VOLUME%
+echo MCP server name:      %SERVER_NAME%
 echo.
 
 REM Verify Docker is available
@@ -139,6 +173,7 @@ docker run --rm ^
     -v "%DATA_VOLUME%:/app/data" ^
     %IMAGE_TAG% ^
     python scripts/setup_discover.py /projects --config /app/data/config.yaml --list
+if errorlevel 1 set "FAILED_ARGS=--failed discovery"
 
 echo.
 set "SELECTION=all"
@@ -151,6 +186,7 @@ docker run --rm ^
     python scripts/setup_discover.py /projects --config /app/data/config.yaml --select "%SELECTION%"
 if errorlevel 1 (
     echo WARNING: Discovery had issues.
+    set "FAILED_ARGS=--failed discovery"
 )
 
 echo.
@@ -162,14 +198,14 @@ docker run --rm ^
     python indexer.py
 if errorlevel 1 (
     echo WARNING: Indexing had issues. Review the output above.
+    set "FAILED_ARGS=!FAILED_ARGS! --failed indexing"
 )
 
 echo.
 echo [4/4] Updating mcp.json for Kiro (docker command) ...
+set "MCP_STATUS=skipped"
 if exist "%USERPROFILE%\.kiro" (
     if not exist "%USERPROFILE%\.kiro\settings" mkdir "%USERPROFILE%\.kiro\settings"
-    set "SERVER_NAME_ARG="
-    if not "!SERVER_NAME!"=="" set "SERVER_NAME_ARG=--server-name !SERVER_NAME!"
     docker run --rm ^
         -v "%USERPROFILE%\.kiro:/hostkiro" ^
         %IMAGE_TAG% ^
@@ -178,27 +214,26 @@ if exist "%USERPROFILE%\.kiro" (
             --image %IMAGE_TAG% ^
             --data-volume %DATA_VOLUME% ^
             --out /hostkiro/settings/mcp.json ^
-            !SERVER_NAME_ARG!
+            --server-name %SERVER_NAME%
+    if errorlevel 1 (
+        set "MCP_STATUS=failed"
+    ) else (
+        set "MCP_STATUS=written"
+    )
 ) else (
     echo [skip] Kiro not detected ^(~/.kiro not found^), skipping mcp.json update.
 )
 
+REM One summary for both setup scripts (scripts/setup_summary.py, spec R7).
 echo.
-echo === Docker setup complete! ===
-echo.
-echo Image:         %IMAGE_TAG%
-echo MCP name:      %SERVER_NAME%
-if "%SERVER_NAME%"=="" echo MCP name:      rag-mcp (default)
-echo Projects root: %PROJECTS_ROOT%
-echo Config:        %REPO_PATH%\config\config.yaml
-echo Data volume:   %DATA_VOLUME%
-echo.
-echo Next steps:
-echo   1. Restart Kiro
-echo   2. Ask Kiro questions about your projects!
-echo.
-echo To re-index later:
-echo   set PROJECTS_DIR=%PROJECTS_FWD%
-echo   docker compose run --rm indexer
+docker run --rm --entrypoint python %IMAGE_TAG% scripts/setup_summary.py ^
+    --image "%IMAGE_TAG%" ^
+    --data-volume "%DATA_VOLUME%" ^
+    --projects-root "%PROJECTS_FWD%" ^
+    --server-name "%SERVER_NAME%" ^
+    --mcp-json "%MCP_JSON%" ^
+    --mcp-status !MCP_STATUS! !FAILED_ARGS!
+set "SETUP_EXIT=!ERRORLEVEL!"
 echo.
 pause
+exit /b %SETUP_EXIT%

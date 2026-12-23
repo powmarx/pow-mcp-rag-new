@@ -32,13 +32,15 @@ def _data_volume(service: dict) -> str:
 
 def test_every_service_mounts_the_one_declared_data_volume():
     """R6.1, R6.2, R6.4: the regression of commit 5e1c3bf (a leading hyphen in
-    the volume name of the server service)."""
+    the volume name of the server service). The volume's Docker name comes
+    from DATA_VOLUME, with the docker/defaults.env value as default."""
     compose = _compose()
     names = {service: _data_volume(compose["services"][service]) for service in SERVICES}
     assert len(set(names.values())) == 1, names
-    (name,) = set(names.values())
-    assert re.fullmatch(r"[a-z0-9][a-z0-9._-]*", name), name
-    assert name in (compose.get("volumes") or {}), f"{name} is not declared under volumes:"
+    (key,) = set(names.values())
+    declared = (compose.get("volumes") or {}).get(key)
+    assert declared is not None, f"{key} is not declared under volumes:"
+    assert declared["name"] == "${DATA_VOLUME:-rag-mcp-data}"
 
 
 def test_every_variable_has_an_inline_default():

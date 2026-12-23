@@ -12,6 +12,7 @@
 *.md        text eol=lf
 *.cfg       text eol=lf
 *.ini       text eol=lf
+*.env       text eol=lf
 
 # Windows batch/PowerShell — keep CRLF on Windows
 *.bat       text eol=crlf

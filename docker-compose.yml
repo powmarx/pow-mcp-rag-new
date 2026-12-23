@@ -6,6 +6,10 @@
 #
 # Set PROJECTS_DIR to the host folder that holds your source repos, e.g.:
 #   PROJECTS_DIR=D:/GIT docker compose run --rm indexer
+#
+# The image and data volume names default to the values in
+# docker/defaults.env (rag-mcp:latest, rag-mcp-data). Set IMAGE_NAME,
+# IMAGE_TAG or DATA_VOLUME to use others.
 
 services:
   # One-off: (re)index all configured projects into the shared data volume.
@@ -14,22 +18,22 @@ services:
   # first to populate it.
   indexer:
     build: .
-    image: rag-mcp-new-pip:latest
+    image: ${IMAGE_NAME:-rag-mcp}:${IMAGE_TAG:-latest}
     command: ["python", "indexer.py"]
     volumes:
       - ${PROJECTS_DIR:-./projects}:/projects:ro
-      - rag-mcp-new-pip-data:/app/data
+      - data:/app/data
 
   # Optional: run the MCP stdio server (for local testing / --list-tools).
   server:
     build: .
-    image: rag-mcp-new-pip:latest
+    image: ${IMAGE_NAME:-rag-mcp}:${IMAGE_TAG:-latest}
     stdin_open: true
     tty: false
     command: ["python", "server.py", "--no-reindex"]
     volumes:
       - ${PROJECTS_DIR:-./projects}:/projects:ro
-      - rag-mcp-new-pip-data:/app/data
+      - data:/app/data
 
   # HTTP server for container-to-container clients (e.g. Odysseus).
   # Exposes Streamable HTTP MCP on http://localhost:8000/mcp (host) or
@@ -40,7 +44,7 @@ services:
   #   (use host.docker.internal:8000 if Odysseus is on a different Docker network)
   server-http:
     build: .
-    image: rag-mcp-new-pip:latest
+    image: ${IMAGE_NAME:-rag-mcp}:${IMAGE_TAG:-latest}
     command: ["python", "server.py", "--http", "--no-reindex"]
     ports:
       - "8000:8000"
@@ -49,8 +53,9 @@ services:
       - MCP_HTTP_PATH=${MCP_HTTP_PATH:-/mcp}
     volumes:
       - ${PROJECTS_DIR:-./projects}:/projects:ro
-      - rag-mcp-new-pip-data:/app/data
+      - data:/app/data
     restart: unless-stopped
 
 volumes:
-  rag-mcp-new-pip-data:
+  data:
+    name: ${DATA_VOLUME:-rag-mcp-data}

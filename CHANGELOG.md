@@ -69,6 +69,11 @@ Changes since 1.2.1 (2026-08-13).
   `index_extensions` if you need them.
 - Reranker scores are mapped to the 0 to 1 range with a sigmoid. They used to be raw model
   logits.
+- The image, data volume and MCP server names have one source, `docker/defaults.env`
+  (`rag-mcp`, `rag-mcp-data`, `rag-mcp`). `setup-docker.bat` and `setup-docker.sh` read it and
+  accept `--image`, `--data-volume` and `--server-name`. `setup-docker.sh` did not accept them
+  before. `docker-compose.yml` defaults to the same names and takes `IMAGE_NAME`, `IMAGE_TAG` and
+  `DATA_VOLUME` from the environment. Both setup scripts exit with status 1 when a step failed.
 - `config.yaml` must name its embedding model. A missing `embedding.model` is now an error that
   names the file and gives an example. Before, the server filled in `BAAI/bge-small-en-v1.5`,
   which is not the model of the config templates or the Docker image. A missing `reranker.model`
@@ -127,6 +132,14 @@ Changes since 1.2.1 (2026-08-13).
 
 ### Fixed
 
+- The command that `setup-docker.bat` printed for reindexing, `docker compose run --rm indexer`,
+  indexed a different data volume (`rag-mcp-new-pip-data`) than the one the setup created and the
+  server reads (`rag-mcp-data`). The summary now prints `docker run` commands with the image,
+  data volume and projects folder of the run, for a reindex and for a reset reindex.
+- The setup summary named `config/config.yaml` in the repository as the configuration, but the
+  container reads `/app/data/config.yaml` in the data volume. The summary now names the volume
+  and says that the repository files only seed a new volume. It also says "Docker setup
+  incomplete" and names each step that failed, instead of "Docker setup complete!".
 - The Docker image starts the server with `--no-reindex`, like `docker-compose.yml` and the
   `mcp.json` that `setup-docker` writes. A plain `docker run` of the image no longer reindexes
   every project on each start.
@@ -158,6 +171,10 @@ Changes since 1.2.1 (2026-08-13).
 - **Chunking.** Unchanged files are skipped on re-index, so the chunking changes and the
   `Section:` lines apply to a file when it changes, or to everything after
   `rag-mcp index --reset`.
+- **Docker names.** `setup-docker.sh` and `docker-compose.yml` used `rag-mcp-new-pip:latest` and
+  the `rag-mcp-new-pip-data` volume. They now use `rag-mcp:latest` and `rag-mcp-data`, like
+  `setup-docker.bat`. To keep an index built in the old volume, run the setup with
+  `--data-volume rag-mcp-new-pip-data`, or set `DATA_VOLUME=rag-mcp-new-pip-data` for compose.
 - **Model ids.** A `config.yaml` without `embedding.model` no longer loads, and one without
   `reranker.model` runs without reranking. For a config written before this version, add the
   models it was using: `BAAI/bge-small-en-v1.5` and `cross-encoder/ms-marco-MiniLM-L-6-v2`.
