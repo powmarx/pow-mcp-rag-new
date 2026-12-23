@@ -16,7 +16,8 @@ import yaml
 _REPO = Path(__file__).parent.parent.parent
 sys.path.insert(0, str(_REPO))
 
-KEYS = ("IMAGE_NAME", "IMAGE_TAG", "DATA_VOLUME", "MCP_SERVER_NAME")
+KEYS = ("IMAGE_NAME", "IMAGE_TAG", "DATA_VOLUME", "MCP_SERVER_NAME", "DIST_NAME", "COMMAND_NAME")
+DOCKER_KEYS = KEYS[:4]
 # The image and volume names before docker/defaults.env. The uvx package name
 # (rag-mcp-new-pip-mcp) is another name and is not covered here.
 RETIRED = ("rag-mcp-new-pip:", "rag-mcp-new-pip-data", "rag-mcp-new-pip-http")
@@ -69,7 +70,7 @@ def test_both_setup_scripts_read_the_contract_and_take_the_overrides(script):
     assert f"docker{sep}defaults.env" in text
     for flag in ("--image", "--data-volume", "--server-name", "--src", "--no-cache"):
         assert flag in text, flag
-    for key in KEYS:
+    for key in DOCKER_KEYS:
         assert f"DEF_{key}" in text, key
 
 

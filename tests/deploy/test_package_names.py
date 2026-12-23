@@ -63,3 +63,32 @@ def test_setup_pypi_installs_the_package_not_the_command():
 )
 def test_no_file_names_the_package_that_does_not_exist(path):
     assert "rag-mcp-new-pip-mcp" not in (_REPO / path).read_text(encoding="utf-8")
+
+
+def _contract() -> dict[str, str]:
+    from test_deployment_names import contract
+
+    return contract()
+
+
+def test_the_contract_names_the_package_and_the_command_of_pyproject():
+    import tomllib
+
+    values = _contract()
+    project = tomllib.loads((_REPO / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    assert project["name"] == values["DIST_NAME"]
+    assert project["scripts"][values["COMMAND_NAME"]] == "rag_mcp.cli:main"
+    assert values["DIST_NAME"] != values["COMMAND_NAME"]
+
+
+def test_the_config_writers_default_to_the_contract_names():
+    values = _contract()
+    remote = (_REPO / "scripts/remote_mcp_setup.py").read_text(encoding="utf-8")
+    assert f'DEFAULT_PACKAGE = "{values["DIST_NAME"]}"' in remote
+    assert f'DEFAULT_COMMAND = "{values["COMMAND_NAME"]}"' in remote
+    assert f'DEFAULT_SERVER_NAME = "{values["MCP_SERVER_NAME"]}"' in remote
+    local = (_REPO / "scripts/setup_mcp_config.py").read_text(encoding="utf-8")
+    assert f'parser.add_argument("--package", default="{values["DIST_NAME"]}"' in local
+    assert f'parser.add_argument("--command", default="{values["COMMAND_NAME"]}"' in local
+    assert f"--force {values['DIST_NAME']}" in (_REPO / "setup-pypi.bat").read_text(encoding="utf-8")
+

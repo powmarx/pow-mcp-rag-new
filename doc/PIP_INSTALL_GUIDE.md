@@ -462,6 +462,33 @@ python -m build --wheel --no-isolation
 `setup-pypi.bat` runs both steps automatically.
 
 
+## Private index on AWS (not set up yet)
+
+The local index above was a rehearsal for a private index on AWS. None exists yet. When one is
+needed, two setups fit, and the scripts already take the index as a parameter
+(`setup_mcp_config.py --uvx --index-url`, `remote_mcp_setup.py --index-url`).
+
+| | AWS CodeArtifact | S3 + CloudFront |
+|---|---|---|
+| What it is | Managed repository that speaks the PyPI protocol | Static "simple" index (PEP 503) in a bucket, served by CloudFront |
+| Public dependencies | Through an external connection to PyPI, from the same URL | From PyPI, as a second index |
+| Protection against a same-name package on PyPI | Package origin controls: a package first published directly gets `Upstream: BLOCK` | Only uv's default `first-index` strategy |
+| Access | IAM, with a token from `aws codeartifact get-authorization-token` (12 hours by default) | Up to you (signed URLs, IP rules) |
+| Upkeep | None for the index | You generate and upload the index pages |
+
+CodeArtifact is the simpler and safer choice. Whatever the index, keep two names apart: the
+package is `pow-rag-mcp` and the command is `rag-mcp` (`DIST_NAME` and `COMMAND_NAME` in
+`docker/defaults.env`). `rag-mcp` on PyPI is an unrelated project, so an install by that name
+installs someone else's package.
+
+Use `--stable` in `mcp.json`: the client then starts the installed `rag-mcp` command and needs no
+index credentials at each launch.
+
+For the Docker image, the AWS counterpart is Amazon ECR. The setup scripts still build the image
+locally. Pulling it from ECR is a step of the plan.
+
+Plan: [doc/specifications/private-index-aws/plan.md](specifications/private-index-aws/plan.md).
+
 ## Local release dry run
 
 Build and validate the package locally before pushing a release tag — this catches packaging
