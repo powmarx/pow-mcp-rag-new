@@ -38,6 +38,9 @@ Changes since 1.2.1 (2026-08-13).
 - `rag-mcp index --add-project` falls back to the configured `index_extensions` when
   auto-detection finds no source patterns.
 - `setup-docker.bat --no-cache` builds the image without the Docker build cache.
+- `doc/MODEL_CHANGE.md` (also `rag-mcp docs model-change`) describes how to change the embedding
+  model for Docker, pip/uvx and repository installs, and lists what to run for each message about
+  a collection built with another model.
 - Indexing writes structured events: `index_run` once per project (files matched, processed,
   skipped and failed, chunks, duration, and an outcome of `ok`, `cancelled`, `rejected` or
   `error`), `index_file_failure` once per file that could not be indexed, and `index_prune` once

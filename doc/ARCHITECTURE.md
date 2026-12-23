@@ -69,24 +69,18 @@ fresh `.md` sibling is already being indexed, so content is never duplicated.
 
 ## Embedding Model
 
-Default: `BAAI/bge-small-en-v1.5` (384-dim). Swapped from the original `all-MiniLM-L6-v2`
-default (also 384-dim) because it scores measurably higher on retrieval-focused benchmarks
-(MTEB retrieval), at the same footprint and dimension — no schema change required. BGE models
-benefit from a query-side instruction prefix for best retrieval quality; this is configured via
-`embedding.query_instruction` (applied only to queries, never to indexed documents — see
-`embedding_generator.py`'s `encode_query()`).
+The config templates and the Docker image use `BAAI/bge-m3` (1024-dim). `config.yaml` must name
+the model in `embedding.model`. A query prefix, applied only to queries and never to indexed
+documents, comes from `embedding.query_instruction`, or from the prompt table for the model id
+when the key is absent (see `model_prompts.py` and `embedding_generator.py`'s `encode_query()`).
 
-**Changing the model requires a full reindex** — different models produce different vector
-distributions, so mixing embeddings from two models in one collection corrupts search results.
-Change `embedding.model` in `config.yaml`, rebuild the Docker image so the new model is baked
-into the image cache, then run `indexer.py --reset` (or `rag-mcp index --reset` in pip
-mode) against the persistent data volume.
+**Changing the model requires a reset reindex.** See [MODEL_CHANGE.md](MODEL_CHANGE.md).
 
 ## Retrieval Model
 
 Two-stage retrieval: query → embedding → cosine similarity search in ChromaDB retrieves
 `top_k * overfetch_factor` (capped at 100) candidates → when `reranker.enabled` (default true),
-a cross-encoder (`cross-encoder/ms-marco-MiniLM-L-6-v2` by default) scores each candidate
+a cross-encoder (`BAAI/bge-reranker-v2-m3` in the config templates) scores each candidate
 jointly against the query and re-sorts them → results are truncated to `top_k`. This is a
 pure query-time reordering step — it requires no reindex and can be toggled via the `reranker`
 section of `config.yaml`. If the reranker model fails to load or raises during scoring, the

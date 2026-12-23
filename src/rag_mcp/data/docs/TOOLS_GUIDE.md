@@ -429,6 +429,8 @@ going when one collection fails and answer with the others.
   a failure, not as `Project '...' not found`. Tools other than the searches return the MCP error
   result.
 
+What to run for each message: [MODEL_CHANGE.md](MODEL_CHANGE.md) (`rag-mcp docs model-change`).
+
 Each line is cut to 500 characters. A reranker failure never adds a line: the results keep the
 vector-search order. Every skipped failure is also a `search_degraded` event (see
 [OBSERVABILITY.md](OBSERVABILITY.md)).
