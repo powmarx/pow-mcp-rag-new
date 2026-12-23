@@ -19,7 +19,6 @@ sys.path.insert(0, str(_REPO / "src"))
 from rag_mcp import observability
 
 ENTRY_POINTS = {
-    "server.py": "server",
     "src/rag_mcp/_server.py": "server",
     "indexer.py": "indexer",
     "src/rag_mcp/_indexer.py": "indexer",

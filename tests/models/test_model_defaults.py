@@ -144,9 +144,8 @@ def test_a_configured_reranker_is_active_and_gives_no_warning(tmp_path):
     assert config.reranker.active and reranker_not_configured_warning(config, path) is None
 
 
-@pytest.mark.parametrize("server", ["server.py", "src/rag_mcp/_server.py"])
-def test_both_servers_build_the_reranker_only_when_active_and_print_the_warning(server):
-    source = (_REPO / server).read_text(encoding="utf-8")
+def test_the_server_builds_the_reranker_only_when_active_and_prints_the_warning():
+    source = (_REPO / "src/rag_mcp/_server.py").read_text(encoding="utf-8")
     assert "Reranker(config.reranker.model) if config.reranker.active else None" in source
     assert "reranker_not_configured_warning(config, " in source
     assert 'print(f"[warning] {_rerank_warning}" if _rerank_warning else "[startup] Reranker disabled"' in source

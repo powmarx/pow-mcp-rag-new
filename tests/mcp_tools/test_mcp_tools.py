@@ -14,8 +14,7 @@ sys.path.insert(0, str(_REPO_ROOT / "src"))
 sys.path.insert(0, str(_REPO_ROOT))
 
 print("Loading MCP server (model + ChromaDB)...")
-sys.argv.append("--no-reindex")
-import server
+from tests.mcp_tools.server_app import server
 
 from rag_mcp.tools.management import _add_project_sync
 from tests.runners.casepacks import load_cases
@@ -37,7 +36,7 @@ def two_indexed_projects(tmp_path):
     function_name = f"MyFixtureFunc_{suffix}"
     hex_code = f"AA{suffix[:6].upper()}"
 
-    server._ensure_model_loaded()
+    server.ensure_model_loaded()
 
     projects_created = []
     for proj_name in (name_a, name_b):

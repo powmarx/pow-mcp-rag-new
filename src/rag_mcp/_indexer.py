@@ -16,24 +16,8 @@ from rich.markup import escape
 
 
 def main() -> None:
-    """Run the indexer. Delegates to indexer.py logic."""
-    here = Path(__file__).parent
-    src_dir = here.parent
-    if str(src_dir) not in sys.path:
-        sys.path.insert(0, str(src_dir))
-
-    candidates = [
-        here.parent.parent / "indexer.py",
-        Path(sys.prefix) / "lib" / "rag_mcp" / "indexer.py",
-    ]
-
-    indexer_py = next((p for p in candidates if p.exists()), None)
-
-    if indexer_py:
-        import runpy
-        runpy.run_path(str(indexer_py), run_name="__main__")
-    else:
-        _run_inline()
+    """Run the indexer of the rag-mcp command (per-user config)."""
+    _run_inline()
 
 
 def _run_inline() -> None:

@@ -557,7 +557,7 @@ _SERVER_RUNNER = textwrap.dedent(
             return np.full((len(texts), {dim}), 0.1)
 
     EmbeddingGenerator.load = lambda self: setattr(self, "model", FakeModel())
-    sys.argv = [{server!r}]
+    sys.argv = [{server!r}, "--reindex"]
     runpy.run_path({server!r}, run_name="__main__")
     """
 )

@@ -21,8 +21,7 @@ sys.path.insert(0, str(_REPO_ROOT))
 import pytest
 
 print("Loading MCP server...")
-sys.argv.append("--no-reindex")
-import server
+from tests.mcp_tools.server_app import server
 
 from rag_mcp.tools.management import _add_file_sync, _add_folder_sync, _add_project_sync
 
@@ -57,11 +56,8 @@ def indexed_project(tmp_path):
         encoding="utf-8",
     )
 
-    # Ensure the embedding model is loaded before calling _add_project_sync.
-    # When other test modules run first and import server without --no-reindex, the
-    # model may not have been loaded synchronously; _ensure_model_loaded() blocks
-    # until it is ready, preventing a RuntimeError inside the indexing pipeline.
-    server._ensure_model_loaded()
+    # The shared server loaded the model at startup, so this is a no-op then.
+    server.ensure_model_loaded()
 
     # Index the project via the same sync helper that the production code uses.
     result = _add_project_sync(project_name, str(project_dir))

@@ -50,6 +50,21 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
 
 
 @pytest.fixture(autouse=True)
+def _wait_for_server_threads():
+    """A server built by a test (rag_mcp._server.build_server) starts threads
+    named rag-mcp-* that print to stderr when they end. Wait for them before
+    the next test starts, so a late line is captured with the test that
+    started the thread and not in a test that checks its whole stderr."""
+    import threading
+
+    before = {t for t in threading.enumerate() if t.name.startswith("rag-mcp-")}
+    yield
+    for thread in threading.enumerate():
+        if thread.name.startswith("rag-mcp-") and thread not in before:
+            thread.join(timeout=30)
+
+
+@pytest.fixture(autouse=True)
 def _observability_stderr_on(monkeypatch):
     """Many tests read the JSON events from stderr right after emitting them.
 

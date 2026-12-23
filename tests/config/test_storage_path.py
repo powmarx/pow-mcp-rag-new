@@ -190,19 +190,18 @@ def test_indexer_py_resolves_against_its_own_directory_not_the_cwd(tmp_path):
 
 def test_entry_points_use_the_single_rule():
     """Every entry point resolves storage.path through paths.apply_storage_path:
-    server.py and indexer.py with their own directory, the package without it."""
-    server = (_REPO / "server.py").read_text(encoding="utf-8")
+    the server with the repository root that server.py passes (None for
+    rag-mcp), indexer.py with its own directory, the package indexer without it."""
+    server = (_REPO / "src/rag_mcp/_server.py").read_text(encoding="utf-8")
     indexer = (_REPO / "indexer.py").read_text(encoding="utf-8")
-    inline_server = (_REPO / "src/rag_mcp/_server.py").read_text(encoding="utf-8")
     inline_indexer = (_REPO / "src/rag_mcp/_indexer.py").read_text(encoding="utf-8")
 
-    assert "apply_storage_path(config.storage, SCRIPT_DIR)" in server
+    assert "apply_storage_path(config.storage, repo_root)" in server
     assert indexer.count("config = loader.load()") == indexer.count(
         "apply_storage_path(config.storage, SCRIPT_DIR)"
     ) == 7
-    assert "apply_storage_path(config.storage)" in inline_server
     assert "apply_storage_path(config.storage)" in inline_indexer
-    for text in (server, indexer, inline_server, inline_indexer):
+    for text in (server, indexer, inline_indexer):
         assert "is_absolute()" not in text
 
 

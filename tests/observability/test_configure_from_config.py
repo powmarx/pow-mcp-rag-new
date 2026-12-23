@@ -14,7 +14,8 @@ sys.path.insert(0, str(_REPO / "src"))
 
 from rag_mcp import observability
 
-ENTRY_POINTS = ["server.py", "indexer.py", "src/rag_mcp/_server.py", "src/rag_mcp/_indexer.py"]
+# server.py of the repository root only calls rag_mcp._server.main (tests/server/test_entry_points.py).
+ENTRY_POINTS = ["indexer.py", "src/rag_mcp/_server.py", "src/rag_mcp/_indexer.py"]
 
 
 @pytest.fixture(autouse=True)

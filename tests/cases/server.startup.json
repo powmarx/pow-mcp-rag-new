@@ -26,7 +26,7 @@
         "expected_exit_code": 0
       },
       "expect": {
-        "contains": ["Core ready", "Auto-reindex disabled (--no-reindex)"]
+        "contains": ["Core ready", "Auto-reindex off (pass --reindex to re-index changed files at startup)"]
       }
     },
     {
@@ -38,7 +38,8 @@
         "command": [
           "{{fixture.python}}",
           "-u",
-          "{{fixture.server_script}}"
+          "{{fixture.server_script}}",
+          "--reindex"
         ],
         "env": {
           "RAG_CONFIG_PATH": "{{fixture.rag_config_path}}",

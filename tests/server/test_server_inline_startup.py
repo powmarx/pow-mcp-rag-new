@@ -1,17 +1,12 @@
 """
-Regression tests for rag_mcp._server._run_inline().
+Regression tests for rag_mcp._server.main().
 
-_run_inline() is the startup path used by the installed (pip/uvx) package
-when server.py is not found on disk (i.e. every real installed-package run,
-since pyproject.toml only bundles src/). server.py's own startup comments
-document why the embedding model must be loaded *before* mcp.run() starts
-the event loop:
+main() is the one server startup path: the rag-mcp command calls it, and so
+does server.py of a checkout. The module docstring of rag_mcp._server
+documents why the embedding model must be loaded *before* mcp.run() starts
+the event loop (the httpx/anyio deadlock).
 
-    # This avoids the httpx/anyio deadlock (model loads before event loop)
-    # while also avoiding the connection timeout (mcp.run() isn't blocked
-    # by loading).
-
-_run_inline() previously skipped this preload step entirely, leaving
+The old inline fallback of the installed package skipped this preload step entirely, leaving
 ensure_model_loaded fully lazy and unsynchronized. That meant the first real
 tool call loaded the model from inside an anyio worker thread, after the
 event loop was already running — reproducing exactly the deadlock server.py
@@ -41,10 +36,9 @@ from rag_mcp.chroma_store import ChromaStore
 
 @pytest.fixture
 def inline_env(tmp_path, monkeypatch):
-    """Point the server at a throwaway config/data dir and force the
-    _run_inline() fallback path (as if server.py were not found on disk).
+    """Point the server at a throwaway config/data dir.
 
-    _run_inline() calls register_all_tools(), which overwrites the
+    main() calls register_all_tools(), which overwrites the
     module-level ``_ctx`` singleton in every rag_mcp.tools.* submodule
     (search.py, documents.py, management.py, logs.py). The autouse
     ``_restore_tool_ctx`` fixture in tests/conftest.py restores them after
@@ -66,7 +60,7 @@ def inline_env(tmp_path, monkeypatch):
     return config_path
 
 
-def test_run_inline_loads_model_before_mcp_run(inline_env, monkeypatch):
+def test_main_loads_model_before_mcp_run(inline_env, monkeypatch):
     """The embedding model must finish loading before mcp.run() is called —
     never lazily from inside a tool call on the event loop's worker thread."""
     call_order = []
@@ -86,7 +80,7 @@ def test_run_inline_loads_model_before_mcp_run(inline_env, monkeypatch):
     monkeypatch.setattr(ChromaStore, "connect", fake_connect)
     monkeypatch.setattr("mcp.server.fastmcp.FastMCP.run", fake_mcp_run)
 
-    server_module._run_inline()
+    server_module.main()
 
     assert "model_load" in call_order, "embedding model was never loaded"
     assert "mcp_run" in call_order, "mcp.run() was never called"
@@ -95,7 +89,7 @@ def test_run_inline_loads_model_before_mcp_run(inline_env, monkeypatch):
     )
 
 
-def test_run_inline_does_not_reload_model_if_already_loaded(inline_env, monkeypatch):
+def test_main_does_not_reload_model_if_already_loaded(inline_env, monkeypatch):
     """ensure_model_loaded should be a no-op once the model is set (avoids
     reloading on every tool call after the initial preload)."""
     load_calls = []
@@ -118,7 +112,7 @@ def test_run_inline_does_not_reload_model_if_already_loaded(inline_env, monkeypa
 
     monkeypatch.setattr(tools_module, "register_all_tools", capture_ctx)
 
-    server_module._run_inline()
+    server_module.main()
 
     assert len(load_calls) == 1, "model should have loaded exactly once during startup"
 
@@ -156,7 +150,7 @@ def test_ensure_model_loaded_is_race_safe(inline_env, monkeypatch):
 
     monkeypatch.setattr(tools_module, "register_all_tools", capture_ctx)
 
-    server_module._run_inline()
+    server_module.main()
     # Startup already loaded it once; reset to simulate a fresh unloaded
     # model so we can exercise the concurrent-call path in isolation.
     captured_ctx["ctx"].embedding_gen.model = None

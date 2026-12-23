@@ -97,6 +97,18 @@ def resolve_data_path() -> Path:
 DEFAULT_STORAGE_PATH = "./data"
 
 
+def resolve_entry_config_path(repo_root: Path | None = None) -> Path:
+    """The config.yaml of an entry point: RAG_CONFIG_PATH, else
+    <repo_root>/config/config.yaml for server.py and indexer.py of a checkout,
+    else the per-user config of the rag-mcp command (seeded on first run)."""
+    env = os.environ.get("RAG_CONFIG_PATH", "").strip()
+    if env:
+        return Path(env)
+    if repo_root is not None:
+        return repo_root / "config" / "config.yaml"
+    return resolve_config_path()
+
+
 def resolve_storage_path(configured: str | None, repo_root: Path | None = None) -> Path:
     """The ChromaDB storage directory for a configured ``storage.path``.
 

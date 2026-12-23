@@ -124,7 +124,7 @@ def test_mcp_config_handles_malformed_json():
 
 
 def test_mcp_config_default_uses_reindex():
-    """The generated config should NOT include --no-reindex (reindex is default)."""
+    """The generated config should NOT include --no-reindex (the server does not re-index by default)."""
     with tempfile.TemporaryDirectory() as tmpdir:
         mcp_path = Path(tmpdir) / "mcp.json"
 
@@ -134,7 +134,7 @@ def test_mcp_config_default_uses_reindex():
         args = config["mcpServers"]["project-rag"]["args"]
         assert "--no-reindex" not in args, f"--no-reindex should not be in default args: {args}"
         assert args == ["server.py"], f"Unexpected args: {args}"
-        print("  PASS: Default config uses reindex (no --no-reindex flag)")
+        print("  PASS: Default config has no --no-reindex flag")
 
 
 def _run_mcp_config_logic(mcp_path: Path, python_exe: str, server_script: str):
@@ -255,14 +255,14 @@ async def test_no_reindex_flag_skips_reindex(server_subprocess_env):
 
 
 async def test_server_responds_during_reindex(server_subprocess_env):
-    """Server WITHOUT --no-reindex should still respond to queries (non-blocking reindex)."""
+    """Server with --reindex should still respond to queries (non-blocking reindex)."""
     from mcp import ClientSession, StdioServerParameters
     from mcp.client.stdio import stdio_client
 
-    # Start server WITH reindex (no --no-reindex flag)
+    # Start server WITH reindex
     server_params = StdioServerParameters(
         command=PYTHON,
-        args=[str(SERVER_SCRIPT)],
+        args=[str(SERVER_SCRIPT), "--reindex"],
         env=server_subprocess_env,
         cwd=str(SCRIPT_DIR),
     )
@@ -306,7 +306,7 @@ async def test_concurrent_query_during_reindex(server_subprocess_env):
     # Start server WITH reindex enabled
     server_params = StdioServerParameters(
         command=PYTHON,
-        args=[str(SERVER_SCRIPT)],  # No --no-reindex, so background reindex starts
+        args=[str(SERVER_SCRIPT), "--reindex"],  # background reindex starts
         env=server_subprocess_env,
         cwd=str(SCRIPT_DIR),
     )

@@ -23,10 +23,7 @@ assert (_REPO_ROOT / "pyproject.toml").exists(), (
 sys.path.insert(0, str(_REPO_ROOT / "src"))
 sys.path.insert(0, str(_REPO_ROOT))
 
-# Import server with --no-reindex to avoid heavy startup
-if "--no-reindex" not in sys.argv:
-    sys.argv.append("--no-reindex")
-import server
+from tests.mcp_tools.server_app import server
 
 from rag_mcp.tools.management import remove_project
 

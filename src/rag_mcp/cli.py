@@ -96,10 +96,9 @@ def _resolve_events_log_path(args: list[str]) -> Path:
     """Where the JSONL event log lives, highest priority first:
     --file PATH > RAG_OBSERVABILITY_LOG_PATH > <storage.path>/observability/events.jsonl
 
-    storage.path is resolved by paths.resolve_storage_path, the way the server
-    that `rag-mcp serve` would run resolves it: with the repository root when
-    server.py is on disk (repo checkout, Docker), without it for the pip/uvx
-    inline server. ChromaDB is never opened."""
+    storage.path is resolved by paths.resolve_storage_path the way
+    `rag-mcp serve` resolves it (per-user config, no repository root).
+    ChromaDB is never opened."""
     import os
     from rag_mcp import observability
 
@@ -114,14 +113,11 @@ def _resolve_events_log_path(args: list[str]) -> Path:
     if env:
         return Path(env)
 
-    from rag_mcp._server import find_server_script
     from rag_mcp.config_loader import ConfigLoader
     from rag_mcp.paths import resolve_config_path, resolve_storage_path
 
     config = ConfigLoader(resolve_config_path()).load()
-    server_py = find_server_script()
-    storage_path = resolve_storage_path(config.storage.path, server_py.parent if server_py else None)
-    return observability.default_log_path(storage_path)
+    return observability.default_log_path(resolve_storage_path(config.storage.path))
 
 
 def _get_metrics_main(args: list[str]) -> None:

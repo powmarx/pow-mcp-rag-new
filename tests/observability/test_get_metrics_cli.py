@@ -170,40 +170,20 @@ def test_default_path_derived_from_config_storage_path(tmp_path, monkeypatch, ca
     assert snap["tool_calls"]["total"] == 1
 
 
-def test_relative_storage_path_pip_mode_uses_data_dir(tmp_path, monkeypatch, capsys):
-    """No server.py on disk (pip/uvx): mirrors _server._run_inline -> resolve_data_path()."""
-    from rag_mcp import _server
-
+def test_relative_storage_path_uses_the_data_dir(tmp_path, monkeypatch, capsys):
+    """Like `rag-mcp serve`: a relative storage.path is the per-user data
+    directory, here moved by RAG_DATA_PATH."""
     cfg = tmp_path / "config.yaml"
     cfg.write_text("embedding:\n  model: m\nreranker:\n  enabled: false\nstorage:\n  path: './data'\nprojects: []\n", encoding="utf-8")
     monkeypatch.setenv("RAG_CONFIG_PATH", str(cfg))
     monkeypatch.setenv("RAG_DATA_PATH", str(tmp_path / "data-dir"))
-    monkeypatch.setattr(_server, "find_server_script", lambda: None)
 
     snap = json.loads(_run_cli(monkeypatch, capsys, "--json"))
     assert snap["file"]["path"] == str(observability.default_log_path(tmp_path / "data-dir"))
 
 
-def test_relative_storage_path_repo_mode_uses_server_py_dir(tmp_path, monkeypatch, capsys):
-    """server.py on disk (repo checkout, Docker): mirrors server.py -> SCRIPT_DIR / storage.path."""
-    from rag_mcp import _server
-
-    cfg = tmp_path / "config.yaml"
-    cfg.write_text("embedding:\n  model: m\nreranker:\n  enabled: false\nstorage:\n  path: './data'\nprojects: []\n", encoding="utf-8")
-    monkeypatch.setenv("RAG_CONFIG_PATH", str(cfg))
-    monkeypatch.delenv("RAG_DATA_PATH", raising=False)
-    fake_server_py = tmp_path / "app" / "server.py"
-    monkeypatch.setattr(_server, "find_server_script", lambda: fake_server_py)
-
-    snap = json.loads(_run_cli(monkeypatch, capsys, "--json"))
-    assert snap["file"]["path"] == str(observability.default_log_path(tmp_path / "app" / "data"))
-
-
-def test_rag_data_path_wins_in_repo_mode_too(tmp_path, monkeypatch, capsys):
-    """RAG_DATA_PATH comes first for every entry point (paths.resolve_storage_path),
-    as it does for server.py, which the Docker image runs with RAG_DATA_PATH=/app/data."""
-    from rag_mcp import _server
-
+def test_rag_data_path_wins_over_an_absolute_storage_path(tmp_path, monkeypatch, capsys):
+    """RAG_DATA_PATH comes first (paths.resolve_storage_path), as for the server."""
     cfg = tmp_path / "config.yaml"
     cfg.write_text(
         f"embedding:\n  model: m\nreranker:\n  enabled: false\nstorage:\n  path: '{tmp_path / 'abs'}'\nprojects: []\n",
@@ -211,23 +191,27 @@ def test_rag_data_path_wins_in_repo_mode_too(tmp_path, monkeypatch, capsys):
     )
     monkeypatch.setenv("RAG_CONFIG_PATH", str(cfg))
     monkeypatch.setenv("RAG_DATA_PATH", str(tmp_path / "data-dir"))
-    monkeypatch.setattr(_server, "find_server_script", lambda: tmp_path / "app" / "server.py")
 
     snap = json.loads(_run_cli(monkeypatch, capsys, "--json"))
     assert snap["file"]["path"] == str(observability.default_log_path(tmp_path / "data-dir"))
 
 
-def test_real_repo_checkout_cli_and_server_py_agree(tmp_path, monkeypatch, capsys):
-    """End to end in this checkout: the path the CLI resolves == the one server.py configures."""
+def test_cli_and_rag_mcp_serve_agree_in_a_checkout(tmp_path, monkeypatch, capsys):
+    """End to end in this checkout: server.py on disk does not change what
+    get_metrics reads. It resolves like `rag-mcp serve`, which is the server
+    with no repository root (spec decision D1)."""
+    from rag_mcp import paths
+
     cfg = tmp_path / "config.yaml"
     cfg.write_text("embedding:\n  model: m\nreranker:\n  enabled: false\nstorage:\n  path: './data'\nprojects: []\n", encoding="utf-8")
     monkeypatch.setenv("RAG_CONFIG_PATH", str(cfg))
     monkeypatch.delenv("RAG_DATA_PATH", raising=False)
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "xdg"))
 
     snap = json.loads(_run_cli(monkeypatch, capsys, "--json"))
-    server_py = _REPO_ROOT / "server.py"
-    assert server_py.exists()
-    assert snap["file"]["path"] == str(observability.default_log_path(server_py.parent / "data"))
+    assert (_REPO_ROOT / "server.py").exists()
+    assert snap["file"]["path"] == str(observability.default_log_path(paths.resolve_storage_path("./data")))
+    assert snap["file"]["path"] == str(observability.default_log_path(tmp_path / "xdg" / "rag-mcp"))
 
 
 # ---------------------------------------------------------------------------
