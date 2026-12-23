@@ -16,7 +16,7 @@ Files synced (must stay in sync with MANIFEST.in and pyproject.toml):
     config/server_info.json     -> src/rag_mcp/data/server_info.json
     config/detection_rules.json -> src/rag_mcp/data/detection_rules.json
 
-Docs bundled for `rag-mcp-new-pip-mcp docs <name>` (useful without a repo checkout —
+Docs bundled for `rag-mcp docs <name>` (useful without a repo checkout —
 setup/architecture docs like DOCKER_GUIDE.md stay repo-only):
     doc/TOOLS_GUIDE.md               -> src/rag_mcp/data/docs/TOOLS_GUIDE.md
     doc/LOG_INDEXING_GUIDE.md        -> src/rag_mcp/data/docs/LOG_INDEXING_GUIDE.md

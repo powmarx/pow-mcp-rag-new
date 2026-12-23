@@ -39,7 +39,7 @@ Exit code is `0` if healthy, `1` if any issue was found. The underlying Python s
 
 ## MCP server hangs on startup (ChromaDB won't connect)
 
-**Symptom:** The `rag-mcp-new-pip-mcp` MCP server never finishes starting. The log shows
+**Symptom:** The `rag-mcp` MCP server never finishes starting. The log shows
 `Embedding model configured` but never reaches `ChromaDB connected`. Other database tools
 (e.g., SQL Server Management Studio) may also hang simultaneously.
 
@@ -138,7 +138,7 @@ sequentially instead.
 
 ## `uvx` install fails with "Failed to update Windows PE resources... Acesso negado"
 
-**Symptom:** Running `uvx --from rag-mcp-new-pip-mcp rag-mcp-new-pip-mcp ...` (via local PyPI index or a
+**Symptom:** Running `uvx --from pow-rag-mcp rag-mcp ...` (via local PyPI index or a
 hosted one) fails partway through dependency installation with an error like:
 
 ```
@@ -159,7 +159,7 @@ dependencies.
 the very next try with no other change:
 
 ```powershell
-uvx --extra-index-url http://localhost:8080/simple/ --from rag-mcp-new-pip-mcp rag-mcp-new-pip-mcp serve --no-reindex
+uvx --extra-index-url http://localhost:8080/simple/ --from pow-rag-mcp rag-mcp serve --no-reindex
 ```
 
 If it fails repeatedly (3+ consecutive attempts), add a real-time protection exclusion for

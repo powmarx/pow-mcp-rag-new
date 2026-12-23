@@ -20,7 +20,8 @@ Usage:
     # pip/uvx mode (installed from a local or remote PyPI index):
     python setup_mcp_config.py --uvx \
         --index-url <PYPI_INDEX_URL> \
-        [--package rag-mcp-new-pip-mcp] \
+        [--package pow-rag-mcp] \
+        [--command rag-mcp] \
         [--vscode]  # also write .vscode/mcp.json in this repo
         [--stable]  # point mcp.json at a persistent 'uv tool install' exe instead
                     # of 'uvx --from' (recommended on Windows — avoids an
@@ -135,7 +136,10 @@ def _uvx_main():
     parser.add_argument("--uvx", action="store_true")
     parser.add_argument("--server-name", default=None, help="MCP server key in mcp.json (default: from server_info.json)")
     parser.add_argument("--index-url", required=True, help="PyPI-compatible index URL (local pypiserver or PyPI)")
-    parser.add_argument("--package", default="rag-mcp-new-pip-mcp", help="Package name to install/run via uvx")
+    # The package on PyPI is pow-rag-mcp and its command is rag-mcp. "rag-mcp"
+    # on PyPI is an unrelated project, so the package name must never be rag-mcp.
+    parser.add_argument("--package", default="pow-rag-mcp", help="Package (distribution) name to install/run via uvx")
+    parser.add_argument("--command", default="rag-mcp", help="Console command the package installs")
     parser.add_argument("--out", default=None, help="mcp.json path (default: ~/.kiro/settings/mcp.json)")
     parser.add_argument("--vscode", action="store_true", help="Also write .vscode/mcp.json in this repo (VS Code / VS 2026)")
     parser.add_argument(
@@ -161,7 +165,7 @@ def _uvx_main():
     # plain global pip install, e.g. this repo's own graphify MCP entries) —
     # no re-resolution, no trampoline regeneration, no race on every launch.
     if args.stable:
-        exe_path = str(Path.home() / ".local" / "bin" / f"{args.package}.exe").replace("\\", "/")
+        exe_path = str(Path.home() / ".local" / "bin" / f"{args.command}.exe").replace("\\", "/")
         command = exe_path
         run_args = ["serve", "--no-reindex"]
         print(
@@ -174,7 +178,7 @@ def _uvx_main():
         run_args = [
             "--extra-index-url", args.index_url,
             "--from", args.package,
-            args.package,
+            args.command,
             "serve", "--no-reindex",
         ]
 

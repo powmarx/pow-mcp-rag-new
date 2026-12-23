@@ -120,7 +120,7 @@ if errorlevel 1 (
     set "STABLE_ARG="
     for /l %%A in (1,1,5) do (
         if "!STABLE_ARG!"=="" (
-            uv tool install --extra-index-url "%INDEX_URL%" --force rag-mcp
+            uv tool install --extra-index-url "%INDEX_URL%" --force pow-rag-mcp
             if not errorlevel 1 (
                 set "STABLE_ARG=--stable"
             ) else (
@@ -134,7 +134,7 @@ if errorlevel 1 (
         echo   [warn] 'uv tool install' failed after 5 attempts. Falling back to 'uvx --from' in
         echo          mcp.json ^(re-resolves on every launch instead of once^). Re-run this script
         echo          later to retry the stable install, or try manually:
-        echo            uv tool install --extra-index-url "%INDEX_URL%" --force rag-mcp
+        echo            uv tool install --extra-index-url "%INDEX_URL%" --force pow-rag-mcp
     )
 )
 
@@ -146,7 +146,7 @@ if exist "%USERPROFILE%\.kiro" (
     if not "%SERVER_NAME%"=="" set "SERVER_NAME_ARG=--server-name %SERVER_NAME%"
     "%~dp0.venv\Scripts\python.exe" "%~dp0scripts\setup_mcp_config.py" --uvx ^
         --index-url "%INDEX_URL%" ^
-        --package rag-mcp ^
+        --package pow-rag-mcp ^
         --vscode !STABLE_ARG! ^
         !SERVER_NAME_ARG!
 ) else (
@@ -154,7 +154,7 @@ if exist "%USERPROFILE%\.kiro" (
     echo        Still writing .vscode/mcp.json for VS Code / VS 2026 ^(uses this repo's index^).
     "%~dp0.venv\Scripts\python.exe" "%~dp0scripts\setup_mcp_config.py" --uvx ^
         --index-url "%INDEX_URL%" ^
-        --package rag-mcp ^
+        --package pow-rag-mcp ^
         --vscode !STABLE_ARG! ^
         --out "%TEMP%\rag-mcp-skip.json"
     del "%TEMP%\rag-mcp-skip.json" >nul 2>&1

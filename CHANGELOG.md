@@ -132,6 +132,13 @@ Changes since 1.2.1 (2026-08-13).
 
 ### Fixed
 
+- `setup-pypi.bat` ran `uv tool install --force rag-mcp`. The local index only holds
+  `pow-rag-mcp`, so uv took `rag-mcp` from PyPI, which is an unrelated project, and replaced the
+  `rag-mcp` command with it. The script now installs `pow-rag-mcp`.
+  `scripts/setup_mcp_config.py --uvx` and `scripts/remote_mcp_setup.py` used one `--package`
+  value as both the package and the command, and defaulted to `rag-mcp-new-pip-mcp`, which does
+  not exist. They now default to the package `pow-rag-mcp` and take the command from a new
+  `--command` option (default `rag-mcp`).
 - The command that `setup-docker.bat` printed for reindexing, `docker compose run --rm indexer`,
   indexed a different data volume (`rag-mcp-new-pip-data`) than the one the setup created and the
   server reads (`rag-mcp-data`). The summary now prints `docker run` commands with the image,
@@ -175,6 +182,11 @@ Changes since 1.2.1 (2026-08-13).
 - **Chunking.** Unchanged files are skipped on re-index, so the chunking changes and the
   `Section:` lines apply to a file when it changes, or to everything after
   `rag-mcp index --reset`.
+- **Local PyPI setup.** If you ran `setup-pypi.bat` before this version, check that
+  `uv tool list` shows `pow-rag-mcp`. If it shows `rag-mcp`, run `uv tool uninstall rag-mcp`,
+  then run `setup-pypi.bat` again. An `mcp.json` written by `remote_mcp_setup.py` may still have
+  an entry named `rag-mcp-new-pip-mcp`. The script now writes `rag-mcp` and leaves the old entry
+  in place, so remove it by hand.
 - **Docker names.** `setup-docker.sh` and `docker-compose.yml` used `rag-mcp-new-pip:latest` and
   the `rag-mcp-new-pip-data` volume. They now use `rag-mcp:latest` and `rag-mcp-data`, like
   `setup-docker.bat`. To keep an index built in the old volume, run the setup with

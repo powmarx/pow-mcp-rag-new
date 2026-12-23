@@ -3,7 +3,7 @@
 # dependencies = []
 # ///
 """
-Standalone MCP config writer for rag-mcp-new-pip-mcp — no repo checkout required.
+Standalone MCP config writer for the pow-rag-mcp package (command: rag-mcp) — no repo checkout required.
 
 Unlike scripts/setup_mcp_config.py (which reads config/server_info.json and
 writes .vscode/mcp.json relative to the repo root), this script has ZERO
@@ -16,13 +16,13 @@ library, so it can run on any machine via a single command:
     # or with plain Python (no uv needed for this script itself):
     python remote_mcp_setup.py --index-url <PYPI_INDEX_URL>
 
-It writes/updates the rag-mcp-new-pip-mcp entry in:
+It writes/updates the rag-mcp entry in:
     - ~/.kiro/settings/mcp.json   (if --kiro / default, and ~/.kiro exists or --force-kiro)
     - <path>/.vscode/mcp.json     (only if --vscode-dir is given — no repo to
                                     default to, unlike setup_mcp_config.py)
 
 Typical remote-machine flow (once a hosted index exists):
-    1. uv tool install --extra-index-url <INDEX_URL> rag-mcp-new-pip-mcp
+    1. uv tool install --extra-index-url <INDEX_URL> pow-rag-mcp
     2. uv run remote_mcp_setup.py --index-url <INDEX_URL> --stable
     3. Restart Kiro / VS Code
 
@@ -31,10 +31,11 @@ Usage:
 
 Options:
     --index-url URL       PyPI-compatible index URL (required)
-    --package NAME        Package name (default: rag-mcp-new-pip-mcp)
-    --server-name NAME    MCP server key in mcp.json (default: rag-mcp-new-pip-mcp)
+    --package NAME        Package (distribution) name (default: pow-rag-mcp)
+    --command NAME        Console command the package installs (default: rag-mcp)
+    --server-name NAME    MCP server key in mcp.json (default: rag-mcp)
     --stable               Point mcp.json at a persistent 'uv tool install' exe
-                           (~/.local/bin/<package>[.exe]) instead of 'uvx --from'.
+                           (~/.local/bin/<command>[.exe]) instead of 'uvx --from'.
                            Avoids re-resolving the dependency tree on every launch
                            (and the associated Windows Defender trampoline-exe
                            race — see pow-mcp-rag-new's doc/TROUBLESHOOTING.md).
@@ -56,8 +57,11 @@ import json
 import sys
 from pathlib import Path
 
-DEFAULT_SERVER_NAME = "rag-mcp-new-pip-mcp"
-DEFAULT_PACKAGE = "rag-mcp-new-pip-mcp"
+# The package on PyPI is pow-rag-mcp. Its command is rag-mcp. "rag-mcp" on
+# PyPI is an unrelated project, so the package name must never be rag-mcp.
+DEFAULT_SERVER_NAME = "rag-mcp"
+DEFAULT_PACKAGE = "pow-rag-mcp"
+DEFAULT_COMMAND = "rag-mcp"
 DEFAULT_AUTO_APPROVE = ["search_docs", "list_projects", "list_files", "get_document"]
 # Suppresses sentence-transformers'/huggingface_hub's network reachability
 # check on every startup once the embedding model and reranker are already
@@ -99,7 +103,7 @@ def _write_entry(mcp_path: Path, server_name: str, new_entry: dict, servers_key:
         print(f"  Other servers preserved: {', '.join(other_servers)}")
 
 
-def _stable_exe_path(package: str) -> str:
+def _stable_exe_path(command: str) -> str:
     """Resolve the console-script exe path a `uv tool install` would produce.
 
     uv places tool exes at ~/.local/bin on all platforms (adding .exe on
@@ -107,7 +111,7 @@ def _stable_exe_path(package: str) -> str:
     explicitly on Windows since MCP client 'command' fields don't always
     consult PATHEXT).
     """
-    base = Path.home() / ".local" / "bin" / package
+    base = Path.home() / ".local" / "bin" / command
     if sys.platform == "win32":
         return str(base.with_suffix(".exe")).replace("\\", "/")
     return str(base)
@@ -120,7 +124,7 @@ def build_entry(args: argparse.Namespace) -> tuple[dict, dict]:
         server_args.append("--no-reindex")
 
     if args.stable:
-        command = _stable_exe_path(args.package)
+        command = _stable_exe_path(args.command)
         run_args = server_args
         print(
             "  [mode] --stable: pointing mcp.json at the persistent 'uv tool install' exe.\n"
@@ -129,7 +133,7 @@ def build_entry(args: argparse.Namespace) -> tuple[dict, dict]:
         )
     else:
         command = "uvx"
-        run_args = ["--extra-index-url", args.index_url, "--from", args.package, args.package] + server_args
+        run_args = ["--extra-index-url", args.index_url, "--from", args.package, args.command] + server_args
         print("  [mode] uvx --from: re-resolves dependencies on every launch (see --stable for an alternative).")
 
     env = {} if args.no_hf_offline else dict(DEFAULT_MCP_ENV)
@@ -153,10 +157,11 @@ def build_entry(args: argparse.Namespace) -> tuple[dict, dict]:
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Write/update the rag-mcp-new-pip-mcp MCP server entry — no repo checkout required.",
+        description="Write/update the rag-mcp MCP server entry (package pow-rag-mcp) — no repo checkout required.",
     )
     parser.add_argument("--index-url", required=True, help="PyPI-compatible index URL (local pypiserver or PyPI)")
-    parser.add_argument("--package", default=DEFAULT_PACKAGE, help=f"Package name to install/run (default: {DEFAULT_PACKAGE})")
+    parser.add_argument("--package", default=DEFAULT_PACKAGE, help=f"Package (distribution) name to install/run (default: {DEFAULT_PACKAGE})")
+    parser.add_argument("--command", default=DEFAULT_COMMAND, help=f"Console command the package installs (default: {DEFAULT_COMMAND})")
     parser.add_argument("--server-name", default=DEFAULT_SERVER_NAME, help=f"MCP server key in mcp.json (default: {DEFAULT_SERVER_NAME})")
     parser.add_argument("--stable", action="store_true", help="Use a persistent 'uv tool install' exe instead of 'uvx --from'")
     parser.add_argument("--kiro-path", default=None, help="Explicit mcp.json path (default: ~/.kiro/settings/mcp.json)")

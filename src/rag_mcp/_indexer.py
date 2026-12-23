@@ -1,7 +1,7 @@
 """
 Importable entry point for the indexer.
 
-Used by the CLI (rag-mcp-new-pip-mcp index) so the indexer can be run
+Used by the CLI (rag-mcp index) so the indexer can be run
 both as a standalone script (python indexer.py) and as an installed package.
 
 When running as a package, RAG_CONFIG_PATH is already set by cli.py.
