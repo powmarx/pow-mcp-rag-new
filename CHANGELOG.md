@@ -136,6 +136,10 @@ Changes since 1.2.1 (2026-08-13).
   indexed a different data volume (`rag-mcp-new-pip-data`) than the one the setup created and the
   server reads (`rag-mcp-data`). The summary now prints `docker run` commands with the image,
   data volume and projects folder of the run, for a reindex and for a reset reindex.
+- `start-http.ps1` started the HTTP server on the `rag-mcp-new-pip-data` volume and the
+  `rag-mcp-new-pip:latest` image whatever the setup used. It now takes the names from
+  `docker/defaults.env` and accepts `-Image` and `-DataVolume`. `scripts/diagnose-chromadb.ps1`
+  takes its defaults from the same file.
 - The setup summary named `config/config.yaml` in the repository as the configuration, but the
   container reads `/app/data/config.yaml` in the data volume. The summary now names the volume
   and says that the repository files only seed a new volume. It also says "Docker setup

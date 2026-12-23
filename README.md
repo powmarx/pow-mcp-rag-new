@@ -74,11 +74,11 @@ this is preferred over plain `uvx --from` on Windows with this package's large d
 
 ```bash
 cd <your-checkout>/pow-mcp-rag-new
-docker build -t rag-mcp-new-pip:latest .
+docker build -t rag-mcp:latest .
 
 # Index your projects (set SRC to your repos folder)
 $SRC = "C:/Users/you/GIT"   # PowerShell
-docker run --rm -v "${SRC}:/projects:ro" -v rag-mcp-new-pip-data:/app/data rag-mcp-new-pip:latest python indexer.py
+docker run --rm -v "${SRC}:/projects:ro" -v rag-mcp-data:/app/data rag-mcp:latest python indexer.py
 ```
 
 Then add to `~/.kiro/settings/mcp.json`:
@@ -91,8 +91,8 @@ Then add to `~/.kiro/settings/mcp.json`:
       "args": [
         "run", "-i", "--rm",
         "-v", "C:/Users/you/GIT:/projects:ro",
-        "-v", "rag-mcp-new-pip-data:/app/data",
-        "rag-mcp-new-pip:latest",
+        "-v", "rag-mcp-data:/app/data",
+        "rag-mcp:latest",
         "python", "server.py", "--no-reindex"
       ],
       "disabled": false,

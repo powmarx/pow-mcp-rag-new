@@ -19,7 +19,7 @@ sys.path.insert(0, str(_REPO))
 KEYS = ("IMAGE_NAME", "IMAGE_TAG", "DATA_VOLUME", "MCP_SERVER_NAME")
 # The image and volume names before docker/defaults.env. The uvx package name
 # (rag-mcp-new-pip-mcp) is another name and is not covered here.
-RETIRED = ("rag-mcp-new-pip:", "rag-mcp-new-pip-data")
+RETIRED = ("rag-mcp-new-pip:", "rag-mcp-new-pip-data", "rag-mcp-new-pip-http")
 NAME_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,62}")  # R15.1
 
 
@@ -75,7 +75,11 @@ def test_both_setup_scripts_read_the_contract_and_take_the_overrides(script):
 
 @pytest.mark.parametrize(
     "path",
-    ["setup-docker.bat", "setup-docker.sh", "docker-compose.yml", "scripts/setup_mcp_config.py"],
+    [
+        "setup-docker.bat", "setup-docker.sh", "docker-compose.yml", "Dockerfile", "start-http.ps1",
+        "scripts/setup_mcp_config.py", "scripts/diagnose-chromadb.ps1", "scripts/diagnose_chromadb.py",
+        "README.md", "doc/DOCKER_GUIDE.md", "doc/TROUBLESHOOTING.md",
+    ],
 )
 def test_no_retired_name_is_left(path):
     text = (_REPO / path).read_text(encoding="utf-8")
@@ -89,3 +93,11 @@ def test_both_setup_scripts_print_the_shared_summary(script):
     assert "--entrypoint python" in text and "scripts/setup_summary.py" in text
     assert "docker compose run --rm indexer" not in text, "the reindex command comes from the summary"
     assert "config/config.yaml" not in text and "config\\config.yaml" not in text
+
+
+@pytest.mark.parametrize("script, relative", [("start-http.ps1", "docker\\defaults.env"), ("scripts/diagnose-chromadb.ps1", "..\\docker\\defaults.env")])
+def test_the_powershell_helpers_take_their_defaults_from_the_contract(script, relative):
+    text = (_REPO / script).read_text(encoding="utf-8")
+    assert f'Read-DeploymentDefaults (Join-Path $PSScriptRoot "{relative}")' in text
+    assert "$defaults['DATA_VOLUME']" in text and "$defaults['IMAGE_NAME']" in text
+

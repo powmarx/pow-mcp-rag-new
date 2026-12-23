@@ -1,10 +1,9 @@
 """
-ChromaDB / indexing diagnostic tool for the rag-mcp-new-pip data volume.
+ChromaDB / indexing diagnostic tool for a RAG MCP data directory.
 
-Designed to run *inside* the rag-mcp-new-pip:latest container (it needs chromadb +
-the baked config), against the same `rag-mcp-new-pip-data` volume the MCP server
-uses. It never starts the MCP server itself, so it's safe to run concurrently
-with a live Kiro session.
+It checks the same ChromaDB data the MCP server uses: the data volume in
+Docker, or the storage.path of a pip, uvx or repository install. It never starts
+the MCP server itself, so it's safe to run concurrently with a live Kiro session.
 
 What it checks:
   1. SQLite integrity of chroma.sqlite3 (PRAGMA integrity_check).
@@ -21,17 +20,15 @@ What it checks:
      referenced by any row in the `segments` table) and missing header.bin
      files for registered segments.
 
-Usage (from the host, Windows/PowerShell):
+Run it where the index is:
 
-    docker run --rm -v rag-mcp-new-pip-data:/app/data -v "${PWD}/scripts/diagnose_chromadb.py:/tmp/diag.py:ro" ^
-        rag-mcp-new-pip:latest python /tmp/diag.py
+- Docker: scripts/diagnose-chromadb.ps1, or
+    docker run --rm -v rag-mcp-data:/app/data -v "${PWD}/scripts/diagnose_chromadb.py:/tmp/diag.py:ro" rag-mcp:latest python /tmp/diag.py
+- pip, uvx or a repository checkout:
+    RAG_DATA_PATH=<storage.path> RAG_CONFIG_PATH=<config.yaml> python scripts/diagnose_chromadb.py
+  It needs chromadb and pyyaml, which the project's environment has.
 
-    # Restrict to one project:
-    docker run --rm -v rag-mcp-new-pip-data:/app/data -v "${PWD}/scripts/diagnose_chromadb.py:/tmp/diag.py:ro" ^
-        rag-mcp-new-pip:latest python /tmp/diag.py --project my-project
-
-Or use the bundled scripts/diagnose-chromadb.ps1 wrapper which mounts the
-volume for you.
+Add --project <name> to check one project only.
 
 Exit code is 0 if everything is healthy, 1 if any problem was found.
 """
@@ -277,8 +274,9 @@ def check_collections(to_probe: list[tuple[str, str]]) -> None:
             flag(
                 f"{collection_name}: CRASHED (exit code {result['returncode']}, likely SIGSEGV) "
                 f"at stage='{result.get('stage', '?')}' — corrupted HNSW vector index. "
-                f"Fix: docker run --rm -v \"$SRC:/projects:ro\" -v rag-mcp-new-pip-data:/app/data "
-                f"rag-mcp-new-pip:latest python indexer.py --reset --project {project_name}"
+                f"Fix: reindex the project with --reset. Docker: docker run --rm -v \"$SRC:/projects:ro\" "
+                f"-v rag-mcp-data:/app/data rag-mcp:latest python indexer.py --reset --project {project_name}\n"
+                f"     pip, uvx or a repository checkout: rag-mcp index --reset --project {project_name}"
             )
             if result.get("stderr"):
                 print(f"    stderr tail: {result['stderr'][-500:]}")
@@ -305,7 +303,7 @@ def check_collections(to_probe: list[tuple[str, str]]) -> None:
 # ---------------------------------------------------------------------------
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Diagnose ChromaDB / indexing issues in rag-mcp-new-pip-data")
+    parser = argparse.ArgumentParser(description="Diagnose ChromaDB / indexing issues in a RAG MCP data directory")
     parser.add_argument("--project", type=str, default=None, help="Restrict checks to a single project name")
     parser.add_argument("--skip-probe", action="store_true", help="Skip the slow per-collection count/query probe")
     args = parser.parse_args()

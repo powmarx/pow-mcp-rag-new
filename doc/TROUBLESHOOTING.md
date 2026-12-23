@@ -12,8 +12,16 @@ HNSW vector indexes) without needing to reproduce the failure manually.
 .\scripts\diagnose-chromadb.ps1 -SkipProbe                        # fast, skips count/query checks
 ```
 
-It runs read-only checks against the live `rag-mcp-new-pip-data` volume (safe to run while Kiro is
-connected) and reports:
+It runs read-only checks against the live `rag-mcp-data` volume (safe to run while Kiro is
+connected). `-Volume` and `-Image` select another volume and image. For a pip, uvx or repository
+install, run the script with the project's Python instead:
+
+```powershell
+$env:RAG_DATA_PATH = "<storage.path>"; $env:RAG_CONFIG_PATH = "<config.yaml>"
+python scripts/diagnose_chromadb.py
+```
+
+It reports:
 
 - SQLite integrity of `chroma.sqlite3`.
 - Collections in `config.yaml` that don't exist in ChromaDB (see "`--project` silently does
@@ -50,7 +58,7 @@ Then reconnect the MCP server in Kiro (or restart Kiro).
 **Verification:** Confirm the server starts correctly (no source mount needed for this check):
 
 ```bash
-docker run -i --rm -v rag-mcp-new-pip-data:/app/data rag-mcp-new-pip:latest python server.py --list-tools
+docker run -i --rm -v rag-mcp-data:/app/data rag-mcp:latest python server.py --list-tools
 ```
 
 If it prints the tool list and exits cleanly, the server is healthy.
@@ -69,8 +77,8 @@ Symptom is usually the server crashing with exit code 139 (SIGSEGV) right after
 collection is corrupted, then reset it:
 
 ```bash
-docker run --rm -v "$SRC:/projects:ro" -v rag-mcp-new-pip-data:/app/data \
-  rag-mcp-new-pip:latest python indexer.py --reset --project <NAME>
+docker run --rm -v "$SRC:/projects:ro" -v rag-mcp-data:/app/data \
+  rag-mcp:latest python indexer.py --reset --project <NAME>
 ```
 
 ## `exec /usr/local/bin/entrypoint.sh: no such file or directory`
@@ -91,14 +99,14 @@ git rm --cached -r .
 git reset --hard HEAD
 ```
 
-Then rebuild: `docker build -t rag-mcp-new-pip:latest .`
+Then rebuild: `docker build -t rag-mcp:latest .`
 
 ## `--project <NAME>` silently does nothing
 
 **Symptom:** `indexer.py --project <NAME>` (or the "single project" reindex hook) exits
 successfully but the project isn't actually reindexed.
 
-**Cause:** The project name doesn't exactly match a project inside the `rag-mcp-new-pip-data` volume.
+**Cause:** The project name doesn't exactly match a project inside the `rag-mcp-data` volume.
 This is a silent no-op — there is no error message. Project names inside the volume are the
 source of truth and can drift from any local `config.yaml` on disk (e.g. after projects were
 added/removed via MCP tools like `add_project`, which write directly into the volume).
@@ -112,8 +120,8 @@ added/removed via MCP tools like `add_project`, which write directly into the vo
 # Option B — run .\scripts\diagnose-chromadb.ps1, which reports config/collection drift.
 
 # Option C — query the volume's ChromaDB directly, no running server needed:
-docker run --rm -v "rag-mcp-new-pip-data:/app/data" \
-  rag-mcp-new-pip:latest python -c "import chromadb; c = chromadb.PersistentClient(path='/app/data'); print([col.name for col in c.list_collections()])"
+docker run --rm -v "rag-mcp-data:/app/data" \
+  rag-mcp:latest python -c "import chromadb; c = chromadb.PersistentClient(path='/app/data'); print([col.name for col in c.list_collections()])"
 ```
 
 ## `Error encoding query: Already borrowed`
@@ -174,7 +182,7 @@ fails silently.
 **Verify Docker is running first:**
 
 ```bash
-docker ps --filter "ancestor=rag-mcp-new-pip:latest"
+docker ps --filter "ancestor=rag-mcp:latest"
 ```
 
 If nothing is listed, the MCP server container isn't up — start it before triggering the hook.

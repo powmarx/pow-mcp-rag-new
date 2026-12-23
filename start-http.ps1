@@ -9,6 +9,9 @@
 #   .\start-http.ps1 -Name my-rag                 # custom container name
 #   .\start-http.ps1 -ServerName my-rag-mcp       # custom MCP server key in mcp.json
 #   .\start-http.ps1 -UpdateMcp                   # write URL into mcp.json after start
+#   .\start-http.ps1 -Image my-rag:latest -DataVolume my-rag-data   # other image / volume
+#
+# The image and data volume default to docker\defaults.env, like setup-docker.
 
 param(
     [int]$StartPort    = 8000,
@@ -17,8 +20,29 @@ param(
     [string]$SRC       = "C:/GIT",
     [string]$ServerName = "",          # MCP key in mcp.json; empty = read from server_info.json
     [string]$HttpPath  = "/mcp",       # HTTP endpoint path (MCP_HTTP_PATH env var in container)
+    [string]$Image     = "",           # empty = IMAGE_NAME:IMAGE_TAG from docker\defaults.env
+    [string]$DataVolume = "",          # empty = DATA_VOLUME from docker\defaults.env
     [switch]$UpdateMcp                 # if set, update ~/.kiro/settings/mcp.json with the HTTP URL
 )
+
+# Default image and data volume names: docker\defaults.env (KEY=VALUE lines).
+function Read-DeploymentDefaults([string]$path) {
+    $values = @{}
+    if (-not (Test-Path $path)) {
+        Write-Error "Deployment names not found: $path"
+        exit 1
+    }
+    foreach ($line in Get-Content $path) {
+        if ($line -match '^\s*#' -or $line -notmatch '=') { continue }
+        $key, $value = $line -split '=', 2
+        $values[$key.Trim()] = $value.Trim()
+    }
+    return $values
+}
+
+$defaults = Read-DeploymentDefaults (Join-Path $PSScriptRoot "docker\defaults.env")
+if (-not $Image)      { $Image = "$($defaults['IMAGE_NAME']):$($defaults['IMAGE_TAG'])" }
+if (-not $DataVolume) { $DataVolume = $defaults['DATA_VOLUME'] }
 
 # --- find a free host port ---
 $port = $null
@@ -57,16 +81,16 @@ if ($existing -and $existing -notmatch "^Up") {
 $portMap = "${port}:8000"
 $srcMap  = "${SRC}:/projects:ro"
 
-Write-Host "[docker] Starting '$Name' on http://localhost:$port$HttpPath"
+Write-Host "[docker] Starting '$Name' on http://localhost:$port$HttpPath (image $Image, volume $DataVolume)"
 
 docker run -d --name $Name `
     -p $portMap `
     -v $srcMap `
-    -v "rag-mcp-new-pip-data:/app/data" `
+    -v "${DataVolume}:/app/data" `
     -e "MCP_HTTP_PORT=8000" `
     -e "MCP_HTTP_PATH=$HttpPath" `
     --restart unless-stopped `
-    rag-mcp-new-pip:latest python server.py --http --no-reindex
+    $Image python server.py --http --no-reindex
 
 if ($LASTEXITCODE -ne 0) {
     Write-Error "[error] docker run failed (exit $LASTEXITCODE)"

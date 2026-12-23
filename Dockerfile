@@ -7,12 +7,12 @@
 # Stage 2 (runtime): copies /opt/venv, the model cache and the app code into a
 #   fresh slim image — no uv, no compilers, no test deps.
 #
-#   Build:  docker build -t wsl --update rag-mcp-new-pip:latest .
+#   Build:  docker build -t rag-mcp:latest .
 #   Index:  docker compose run --rm indexer
 #   Serve:  docker run -i --rm \
 #             -v /host/git:/projects:ro \
-#             -v rag-mcp-new-pip-data:/app/data \
-#            rag-mcp-new-pip:latest
+#             -v rag-mcp-data:/app/data \
+#            rag-mcp:latest
 
 # ---------------------------------------------------------------------------
 # Stage 1 — builder
