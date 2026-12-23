@@ -6,9 +6,9 @@ that project with ``CollectionDeleteError`` before anything is written. The
 Indexer continues with the other projects and exits with status 1 (spec
 docker-deploy-hardening R2.8, R2.9). A missing collection is still not an error.
 
-Covered at three levels: the pipeline, the inline indexer used by pip/uvx
-installs (``_indexer._run_inline``) and the real ``rag-mcp index --reset``
-command in a subprocess (which, in a repo checkout, runs ``indexer.py``). An
+Covered at three levels: the pipeline, the indexer (``_indexer.main``, behind
+both ``rag-mcp index`` and ``python indexer.py``) and the real
+``rag-mcp index --reset`` command in a subprocess. An
 embedder double replaces the model, so no model is loaded or downloaded.
 """
 
@@ -159,7 +159,7 @@ def test_inline_indexer_reset_stops_on_a_failing_delete(workspace, monkeypatch, 
     monkeypatch.setenv("RAG_OBSERVABILITY_STDERR", "0")
     monkeypatch.setattr(sys, "argv", ["rag-mcp", "--reset"])
     with pytest.raises(SystemExit) as excinfo:
-        _indexer._run_inline()
+        _indexer.main()
     assert excinfo.value.code == 1
     out = _flat(capsys.readouterr().out)
     assert "Could not reset collection 'rag_demo': RuntimeError: database is locked." in out

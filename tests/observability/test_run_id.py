@@ -20,7 +20,6 @@ from rag_mcp import observability
 
 ENTRY_POINTS = {
     "src/rag_mcp/_server.py": "server",
-    "indexer.py": "indexer",
     "src/rag_mcp/_indexer.py": "indexer",
 }
 

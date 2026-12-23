@@ -158,8 +158,8 @@ def configure_from_config(config: Any, component: str) -> Path | None:
     """Configure the file sink of an entry point from its loaded ``AppConfig``
     and return the effective path (plan item P3-4).
 
-    The one call that ``server.py``, ``_server.py``, ``indexer.py`` and
-    ``_indexer.py`` make, so a setting added later is read in one place.
+    The one call that ``_server.py`` and ``_indexer.py`` make (server.py and
+    indexer.py of a checkout run them), so a setting added later is read in one place.
     ``config.storage.path`` must already be resolved by the caller.
     ``component`` (``server`` or ``indexer``) goes into every event (P1-4).
     """

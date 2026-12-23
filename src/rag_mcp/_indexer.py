@@ -1,52 +1,36 @@
-"""
-Importable entry point for the indexer.
+"""The document indexer: the one implementation behind ``rag-mcp index`` and
+``python indexer.py``.
 
-Used by the CLI (rag-mcp index) so the indexer can be run
-both as a standalone script (python indexer.py) and as an installed package.
+``main(repo_root)`` runs it. ``repo_root`` is the repository root when the
+indexer.py of a checkout calls it, and None for the rag-mcp command:
 
-When running as a package, RAG_CONFIG_PATH is already set by cli.py.
+* config: RAG_CONFIG_PATH, else <repo_root>/config/config.yaml (checkout) or
+  the per-user config.yaml (rag-mcp), see paths.resolve_entry_config_path
+* storage.path: paths.resolve_storage_path (RAG_DATA_PATH first)
+
+Usage (``rag-mcp index`` takes the same options):
+    python indexer.py                          # Index all projects
+    python indexer.py --project NAME           # Index a specific project
+    python indexer.py --reset                  # Clear and re-index everything
+    python indexer.py --prune                  # Remove chunks for deleted files
+    python indexer.py --list-projects          # List indexed projects and chunk counts
+    python indexer.py --add-project --name NAME --path PATH        # Add a new project
+    python indexer.py --add-folder --project NAME --path DIR [--pattern GLOB]  # Add a folder to an existing project
+    python indexer.py --add-pattern --project NAME --pattern GLOB [--type TYPE] [--description DESC]  # Add a pattern to an existing project
+    python indexer.py --convert-pdfs [--project NAME | --path DIR]  # Convert PDFs to Markdown
+    python indexer.py --estimate [--project NAME]                  # Estimate chunks and DB size
 """
 
 from __future__ import annotations
 
+import argparse
 import sys
 from pathlib import Path
 
 from rich.markup import escape
 
 
-def main() -> None:
-    """Run the indexer of the rag-mcp command (per-user config)."""
-    _run_inline()
-
-
-def _run_inline() -> None:
-    """Inline indexer startup — used when indexer.py is not found on disk
-    (real pip/uvx/uv-tool-install packages). Mirrors indexer.py's CLI
-    surface (--add-project, --add-folder, --add-pattern, --convert-pdfs,
-    --estimate, --prune, --list-projects) so behavior doesn't depend on install mode.
-    """
-    import argparse
-    import os
-    from pathlib import Path
-
-    from rag_mcp.paths import apply_storage_path, storage_override_note
-    from rag_mcp.chroma_store import ChromaStore
-    from rag_mcp.collection_stamp import StampGuardError, identity_of
-    from rag_mcp.config_loader import ConfigLoader
-    from rag_mcp.embedding_generator import EmbeddingGenerator
-    from rag_mcp.file_reader import FileReader
-    from rag_mcp.chunker import Chunker, chunk_metadatas
-    from rag_mcp.indexing_pipeline import IndexingPipeline
-    from rich.console import Console
-
-    config_path = Path(os.environ.get("RAG_CONFIG_PATH", ""))
-    if not config_path.exists():
-        print(f"[fatal] Config not found: {config_path}", file=sys.stderr)
-        sys.exit(1)
-
-    console = Console(highlight=False)
-
+def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Index project documents for RAG")
     parser.add_argument("--project", type=str, help="Index only a specific project by name (or target project for --add-folder/--add-pattern)")
     parser.add_argument("--reset", action="store_true", help="Clear and re-index everything")
@@ -62,18 +46,40 @@ def _run_inline() -> None:
     parser.add_argument("--type", type=str, default="documentation", choices=["source", "header", "documentation", "config"], help="File type classification (for --add-pattern; default: documentation)")
     parser.add_argument("--description", type=str, default="", help="Description for the new source entry (for --add-pattern)")
     parser.add_argument("--list-projects", action="store_true", help="List indexed projects and their statistics (same output as the list_projects MCP tool)")
-    args = parser.parse_args()
+    return parser
 
+
+def index_command(repo_root: Path | None) -> str:
+    """How the reader runs this indexer: python indexer.py in a checkout, else rag-mcp index."""
+    return "python indexer.py" if repo_root is not None else "rag-mcp index"
+
+
+def main(repo_root: Path | None = None) -> None:
+    """Run the indexer. ``repo_root``: see the module docstring."""
+    from rich.console import Console
+
+    from rag_mcp import observability
+    from rag_mcp.config_loader import ConfigLoader
+    from rag_mcp.paths import apply_storage_path, resolve_entry_config_path, storage_override_note
+
+    # Arguments first, so --help works without a config.
+    args = _parser().parse_args()
+    # No colour codes when the output goes to a file or a pipe.
+    console = Console(highlight=False, force_terminal=False)
+
+    config_path = resolve_entry_config_path(repo_root)
     loader = ConfigLoader(config_path)
-    config = loader.load()
-
-    apply_storage_path(config.storage)
+    try:
+        config = loader.load()
+    except (FileNotFoundError, ValueError) as e:
+        console.print(f"[red]Error loading config: {escape(str(e))}[/red]")
+        sys.exit(1)
+    apply_storage_path(config.storage, repo_root)
     if storage_note := storage_override_note(config.storage):
         print(storage_note, file=sys.stderr)
 
     # Structured events (embed failures) go to stderr + the same JSONL file
     # the server uses: <storage.path>/observability/events.jsonl.
-    from rag_mcp import observability
     observability.configure_from_config(config, "indexer")
 
     # --- --list-projects: read-only, reuses the list_projects MCP tool ---
@@ -83,7 +89,7 @@ def _run_inline() -> None:
 
     # --- --add-project: just registers the project in config, no indexing ---
     if args.add_project:
-        _handle_add_project(args, config, loader, console)
+        _handle_add_project(args, config, loader, console, repo_root=repo_root)
         return
 
     # --- --add-folder / --add-pattern: index immediately + persist pattern ---
@@ -101,23 +107,41 @@ def _run_inline() -> None:
 
     # --- --estimate: dry run, no embeddings/writes ---
     if args.estimate:
-        _handle_estimate(args, config, console)
+        _handle_estimate(args, config, console, config_path)
         return
 
+    _index(args, config, console, config_path)
+
+
+def _index(args, config, console, config_path: Path) -> None:
+    """The normal run: index every project, or the one named by --project."""
+    from rag_mcp.chroma_store import ChromaStore
+    from rag_mcp.chunker import Chunker
+    from rag_mcp.collection_stamp import StampGuardError, identity_of
+    from rag_mcp.embedding_generator import EmbeddingGenerator
+    from rag_mcp.file_reader import FileReader
+    from rag_mcp.indexing_pipeline import IndexingPipeline
+
+    console.print("[bold green]RAG Document Indexer[/bold green]")
+    console.print(f"Config: {config_path}\n")
+
     embedding_gen = EmbeddingGenerator(config.embedding.model, config.embedding.query_instruction)
-    # The model is loaded below, before any pipeline call needs the identity.
+    console.print("Loading embedding model...")
+    try:
+        embedding_gen.load()
+    except Exception as e:
+        console.print(f"[red]Error loading embedding model: {escape(str(e))}[/red]")
+        sys.exit(1)
+    console.print(f"[green]Model loaded:[/green] {config.embedding.model}\n")
+
+    # The model is loaded, so the identity is available to the stamp checks.
     store = ChromaStore(config.storage, identity_provider=lambda: identity_of(embedding_gen))
     store.connect()
 
-    embedding_gen.load()
-
-    file_reader = FileReader(pdf_cache_dir=Path(config.storage.path) / "pdf_cache")
-    chunker = Chunker(config.chunking)
-
     pipeline = IndexingPipeline(
         config=config,
-        file_reader=file_reader,
-        chunker=chunker,
+        file_reader=FileReader(pdf_cache_dir=Path(config.storage.path) / "pdf_cache"),
+        chunker=Chunker(config.chunking),
         embedding_gen=embedding_gen,
         store=store,
         console=console,
@@ -203,9 +227,9 @@ def _handle_list_projects(config, loader) -> None:
     print(documents.list_projects())
 
 
-def _handle_add_project(args, config, loader, console) -> None:
+def _handle_add_project(args, config, loader, console, *, repo_root: Path | None = None) -> None:
     """Auto-detect a project's structure and register it in config.yaml
-    (does not index — mirrors indexer.py's handle_add_project)."""
+    (does not index). ``repo_root`` picks the command the last line suggests."""
     from rag_mcp.auto_detector import ProjectAutoDetector
     from rag_mcp.config_loader import ProjectConfig, SourcePattern
     from rag_mcp.source_scanner import build_index_extension_patterns
@@ -253,12 +277,12 @@ def _handle_add_project(args, config, loader, console) -> None:
     loader.save(config)
 
     console.print(f"\n[green]Project '{args.name}' added to config.yaml[/green]")
-    console.print(f"Run [cyan]rag-mcp index --project {args.name}[/cyan] to index it.")
+    console.print(f"Run [cyan]{index_command(repo_root)} --project {args.name}[/cyan] to index it.")
 
 
 def _handle_add_folder(args, config, loader, console) -> None:
     """Index a folder into an existing project and persist the pattern
-    (mirrors indexer.py's handle_add_folder / the add_folder MCP tool)."""
+    (mirrors the add_folder MCP tool)."""
     import glob as glob_mod
     from rag_mcp.chroma_store import ChromaStore
     from rag_mcp.collection_stamp import identity_of
@@ -373,7 +397,7 @@ def _handle_add_folder(args, config, loader, console) -> None:
 
 def _handle_add_pattern(args, config, loader, console) -> None:
     """Add a glob pattern to an existing project and index matching files
-    (mirrors indexer.py's handle_add_pattern / the add_pattern MCP tool)."""
+    (mirrors the add_pattern MCP tool)."""
     import glob as glob_mod
     from rag_mcp.chroma_store import ChromaStore
     from rag_mcp.collection_stamp import identity_of
@@ -482,7 +506,7 @@ def _handle_add_pattern(args, config, loader, console) -> None:
 
 
 def _handle_convert_pdfs(args, config, console) -> None:
-    """Convert PDF sources to Markdown (mirrors indexer.py's handle_convert_pdfs)."""
+    """Convert PDF sources to Markdown: under --path, or of the projects in config.yaml."""
     import glob as glob_mod
     from rag_mcp.pdf_converter import PDFConverter
 
@@ -513,6 +537,7 @@ def _handle_convert_pdfs(args, config, console) -> None:
         if not base_path.exists():
             continue
         console.print(f"[bold green]Converting PDFs for: {project.name}[/bold green]")
+        console.print(f"  Path: {base_path}")
         for source in project.sources:
             if "*.pdf" not in source.pattern:
                 continue
@@ -526,13 +551,14 @@ def _handle_convert_pdfs(args, config, console) -> None:
     console.print(f"\n[green]Converted {total_converted} PDF(s) to Markdown[/green]")
 
 
-def _handle_estimate(args, config, console) -> None:
-    """Dry-run chunk/size estimate (mirrors indexer.py's handle_estimate)."""
+def _handle_estimate(args, config, console, config_path: Path) -> None:
+    """Dry-run chunk/size estimate: reads and chunks the files, embeds and writes nothing."""
     import glob as glob_mod
-    from rag_mcp.chunker import Chunker, chunk_metadatas
+    from rag_mcp.chunker import Chunker
     from rag_mcp.file_reader import FileReader
 
-    console.print("[bold green]RAG Index Estimate[/bold green]\n")
+    console.print("[bold green]RAG Index Estimate[/bold green]")
+    console.print(f"Config: {config_path}\n")
 
     file_reader = FileReader(pdf_cache_dir=Path(config.storage.path) / "pdf_cache")
     chunker = Chunker(config.chunking)
@@ -544,7 +570,7 @@ def _handle_estimate(args, config, console) -> None:
             console.print(f"[red]Project '{args.project}' not found[/red]")
             sys.exit(1)
 
-    KB_PER_CHUNK = 10.0
+    KB_PER_CHUNK = 10.0  # empirical: ~10 KB per chunk on disk (including indexes)
     grand_total_files = 0
     grand_total_chunks = 0
 
@@ -588,3 +614,4 @@ def _handle_estimate(args, config, console) -> None:
     console.print(f"  Files: {grand_total_files}")
     console.print(f"  Chunks: ~{grand_total_chunks}")
     console.print(f"  DB size: ~{estimated_mb:.0f} MB")
+    console.print(f"\n  (Based on ~{KB_PER_CHUNK:.0f} KB per chunk including ChromaDB indexes)")

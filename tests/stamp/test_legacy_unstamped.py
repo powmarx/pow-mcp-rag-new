@@ -9,9 +9,7 @@ The search-side exclusion of rows R1a and R2-R4 belongs to task 6.
 An embedder double replaces the model, so nothing is loaded or downloaded.
 """
 
-import argparse
 import ast
-import importlib.util
 import os
 import subprocess
 import sys
@@ -352,7 +350,6 @@ _GUARDS = {
     "src/rag_mcp/tools/management.py": ("stamp_rejection", 3),
     "src/rag_mcp/tools/logs.py": ("stamp_rejection", 1),
     "src/rag_mcp/_indexer.py": ("_ensure_writable_or_exit", 2),
-    "indexer.py": ("_ensure_writable_or_exit", 2),
 }
 
 
@@ -370,7 +367,8 @@ def _calls(tree: ast.AST, names: set[str]) -> list[str]:
 def test_every_module_that_writes_chunks_runs_the_stamp_guard():
     """A new writer that calls upsert/upsert_chunks/delete_file_chunks without
     the guard fails here, and so does a removed guard call."""
-    sources = list((_REPO / "src" / "rag_mcp").rglob("*.py")) + [_REPO / "indexer.py", _REPO / "server.py"]
+    # indexer.py and server.py of the root only call the package (tests/server/test_entry_points.py).
+    sources = list((_REPO / "src" / "rag_mcp").rglob("*.py"))
     writers = {}
     for path in sources:
         tree = ast.parse(path.read_text(encoding="utf-8"))
@@ -460,7 +458,7 @@ def test_mcp_indexing_tools_return_the_rejection_and_write_nothing(ws, tool_ctx)
 
 
 @pytest.mark.parametrize("mode", ["--add-folder", "--add-pattern"])
-def test_inline_indexer_add_modes_exit_1_and_write_nothing(ws, monkeypatch, capsys, mode):
+def test_indexer_add_modes_exit_1_and_write_nothing(ws, monkeypatch, capsys, mode):
     from rag_mcp import _indexer
 
     _fake_embedder(monkeypatch)
@@ -469,34 +467,7 @@ def test_inline_indexer_add_modes_exit_1_and_write_nothing(ws, monkeypatch, caps
     extra = ["--path", str(ws.demo / "docs")] if mode == "--add-folder" else ["--pattern", "docs/*.md"]
     monkeypatch.setattr(sys, "argv", ["rag-mcp", mode, "--project", "demo", *extra])
     with pytest.raises(SystemExit) as excinfo:
-        _indexer._run_inline()
-    assert excinfo.value.code == 1
-    assert _REJECTED[len("Error: "):] in _flat(capsys.readouterr().out)
-    assert ws.ids() == ["keep-0"]
-
-
-def _root_indexer(ws, monkeypatch):
-    monkeypatch.setenv("RAG_CONFIG_PATH", str(ws.config))
-    spec = importlib.util.spec_from_file_location("root_indexer_under_test", _REPO / "indexer.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-@pytest.mark.parametrize("handler", ["handle_add_folder", "handle_add_pattern"])
-def test_root_indexer_add_modes_exit_1_and_write_nothing(ws, monkeypatch, capsys, handler):
-    _fake_embedder(monkeypatch)
-    ws.make_collection(stamp=OLD, records=1)
-    module = _root_indexer(ws, monkeypatch)
-    args = argparse.Namespace(
-        project="demo",
-        path=str(ws.demo / "docs") if handler == "handle_add_folder" else None,
-        pattern="**/*" if handler == "handle_add_folder" else "docs/*.md",
-        type="documentation",
-        description="",
-    )
-    with pytest.raises(SystemExit) as excinfo:
-        getattr(module, handler)(args)
+        _indexer.main()
     assert excinfo.value.code == 1
     assert _REJECTED[len("Error: "):] in _flat(capsys.readouterr().out)
     assert ws.ids() == ["keep-0"]
@@ -533,7 +504,7 @@ def test_indexer_continues_after_a_rejected_project_and_exits_1(ws, monkeypatch,
     monkeypatch.setenv("RAG_CONFIG_PATH", str(ws.config))
     monkeypatch.setattr(sys, "argv", ["rag-mcp"])
     with pytest.raises(SystemExit) as excinfo:
-        _indexer._run_inline()
+        _indexer.main()
     assert excinfo.value.code == 1
     out = _flat(capsys.readouterr().out)
     assert "Rejected demo: Collection 'rag_demo' was indexed with embedding model 'old-model'" in out
@@ -753,7 +724,7 @@ def test_existing_deployment_stamps_in_place(tmp_path, monkeypatch, capsys):
     # The index run: one store, one process.
     monkeypatch.setenv("RAG_CONFIG_PATH", str(deployment.config))
     monkeypatch.setattr(sys, "argv", ["rag-mcp"])
-    _indexer._run_inline()  # no SystemExit: nothing was rejected
+    _indexer.main()  # no SystemExit: nothing was rejected
     captured = capsys.readouterr()
     out = _flat(captured.out)
     assert "Indexing complete! Total: 0 chunks" in out, "unchanged files are not re-embedded"
@@ -774,7 +745,7 @@ def test_existing_deployment_stamps_in_place(tmp_path, monkeypatch, capsys):
         assert fresh.configuration_json["hnsw"]["space"] == "cosine"
 
     # A second run sees stamped collections: no warning, nothing rewritten.
-    _indexer._run_inline()
+    _indexer.main()
     assert _warnings(capsys.readouterr().err) == []
     assert deployment.snapshot() == before
 
