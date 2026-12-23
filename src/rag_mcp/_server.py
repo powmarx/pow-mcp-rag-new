@@ -38,9 +38,8 @@ def find_server_script() -> Path | None:
 
     Returns None for a pure pip/uvx package, where ``main()`` falls back to
     ``_run_inline()``. Also used by the CLI (``rag-mcp get_metrics``) to resolve a
-    relative ``storage.path`` the same way the server that would actually run does:
-    server.py resolves it against its own directory, the inline fallback against
-    ``resolve_data_path()``.
+    relative ``storage.path`` the same way the server that would actually run does
+    (``paths.resolve_storage_path`` with or without the repository root).
     """
     here = Path(__file__).parent
     candidates = [
@@ -109,11 +108,10 @@ def _run_inline() -> None:
     loader = ConfigLoader(config_path)
     config = loader.load()
 
-    # Resolve data path
-    from rag_mcp.paths import resolve_data_path
-    data_path = resolve_data_path()
-    if not Path(config.storage.path).is_absolute():
-        config.storage.path = str(data_path)
+    from rag_mcp.paths import apply_storage_path, storage_override_note
+    apply_storage_path(config.storage)
+    if storage_note := storage_override_note(config.storage):
+        print(storage_note, file=sys.stderr)
 
     def _embedding_identity():
         # The identity needs the loaded model (spec docker-deploy-hardening R1.9).

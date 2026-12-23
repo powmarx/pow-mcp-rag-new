@@ -52,6 +52,7 @@ from rag_mcp.chroma_store import ChromaStore
 from rag_mcp.collection_stamp import StampGuardError, identity_of
 from rag_mcp.config_loader import ConfigLoader, reranker_not_configured_warning
 from rag_mcp.embedding_generator import EmbeddingGenerator
+from rag_mcp.paths import apply_storage_path, storage_override_note
 from rag_mcp.reranker import Reranker
 from rag_mcp.tools import ToolContext, register_all_tools
 
@@ -134,8 +135,9 @@ else:
 
 # Connect to ChromaDB
 try:
-    if not Path(config.storage.path).is_absolute():
-        config.storage.path = str(SCRIPT_DIR / config.storage.path)
+    apply_storage_path(config.storage, SCRIPT_DIR)
+    if _storage_note := storage_override_note(config.storage):
+        print(_storage_note, file=sys.stderr)
     def _embedding_identity():
         # The identity needs the loaded model (spec docker-deploy-hardening R1.9).
         _ensure_model_loaded()

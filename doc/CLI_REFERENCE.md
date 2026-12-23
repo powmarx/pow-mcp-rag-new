@@ -39,7 +39,7 @@ rag-mcp serve --list-tools     # print the tool list and exit (health check)
 | Variable | Effect |
 |---|---|
 | `RAG_CONFIG_PATH` | Explicit path to `config.yaml`. Overrides the default XDG location (see [`config`](#config)). Also used by Docker to point at the config seeded into the data volume. |
-| `RAG_DATA_PATH` | Explicit ChromaDB storage directory. Overrides the default XDG data location. |
+| `RAG_DATA_PATH` | ChromaDB storage directory. Takes precedence over `storage.path` in `config.yaml` and over the default XDG data location. The Docker image sets it to `/app/data`. |
 | `RAG_OBSERVABILITY_LOG_PATH` | Explicit path of the JSONL event log (tool calls, embedding failures, log-epoch backfills). Default: `<storage.path>/observability/events.jsonl`, next to the ChromaDB data. Honoured by `serve`, `index` and `get_metrics` alike. See [OBSERVABILITY.md](OBSERVABILITY.md). |
 | `RAG_OBSERVABILITY_STDERR` | Set to `0` (or `false`, `no`, `off`) to stop writing the JSON events and the `[observability] WARNING` lines to stderr. The event file and `get_metrics` are not affected. The JSON events never block on a full pipe (they are dropped and counted instead), but other free-text stderr lines are still written directly, so use it when the MCP client never reads the server's stderr. See [OBSERVABILITY.md](OBSERVABILITY.md). |
 | `MCP_HTTP_PORT` | Overrides `--port` for `--http` mode and **disables** auto-fallback to another port — if the port is taken, startup fails immediately instead of silently binding elsewhere. Use this when something else (e.g. a container host port mapping) needs the port to match exactly. |

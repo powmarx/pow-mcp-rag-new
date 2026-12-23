@@ -40,28 +40,6 @@ _BUNDLED_DOCS = {
 }
 
 
-def _ensure_data_path_in_config(config_path: Path, data_path: Path) -> None:
-    """
-    If the config's storage.path is empty or relative, replace it with
-    the resolved XDG data path so the app has a writable ChromaDB location.
-    Only applied when running as an installed package (not Docker/env-var mode).
-    """
-    import os
-    # Don't touch if RAG_DATA_PATH or RAG_CONFIG_PATH is explicitly set
-    if os.environ.get("RAG_DATA_PATH") or os.environ.get("RAG_CONFIG_PATH"):
-        return
-
-    import yaml
-    text = config_path.read_text(encoding="utf-8")
-    cfg = yaml.safe_load(text)
-    current = str(cfg.get("storage", {}).get("path", "")).strip()
-    if not current or not Path(current).is_absolute():
-        # Patch the in-memory config; do NOT rewrite the file
-        # (server.py / indexer.py will use the patched value via env var)
-        data_path.mkdir(parents=True, exist_ok=True)
-        os.environ.setdefault("RAG_DATA_PATH", str(data_path))
-
-
 def _docs_dir() -> Path:
     """Locate the bundled docs folder: rag_mcp/data/docs/ (installed package)
     or <repo>/doc/ (repo checkout / editable install, mirrors paths.py's
@@ -118,10 +96,10 @@ def _resolve_events_log_path(args: list[str]) -> Path:
     """Where the JSONL event log lives, highest priority first:
     --file PATH > RAG_OBSERVABILITY_LOG_PATH > <storage.path>/observability/events.jsonl
 
-    A relative storage.path is resolved the way the server that `rag-mcp serve`
-    would run resolves it: against server.py's directory when server.py is on
-    disk (repo checkout, Docker), else against resolve_data_path() (pip/uvx
-    inline server). ChromaDB is never opened."""
+    storage.path is resolved by paths.resolve_storage_path, the way the server
+    that `rag-mcp serve` would run resolves it: with the repository root when
+    server.py is on disk (repo checkout, Docker), without it for the pip/uvx
+    inline server. ChromaDB is never opened."""
     import os
     from rag_mcp import observability
 
@@ -138,13 +116,11 @@ def _resolve_events_log_path(args: list[str]) -> Path:
 
     from rag_mcp._server import find_server_script
     from rag_mcp.config_loader import ConfigLoader
-    from rag_mcp.paths import resolve_config_path, resolve_data_path
+    from rag_mcp.paths import resolve_config_path, resolve_storage_path
 
     config = ConfigLoader(resolve_config_path()).load()
-    storage_path = Path(config.storage.path)
-    if not storage_path.is_absolute():
-        server_py = find_server_script()
-        storage_path = (server_py.parent / storage_path) if server_py else resolve_data_path()
+    server_py = find_server_script()
+    storage_path = resolve_storage_path(config.storage.path, server_py.parent if server_py else None)
     return observability.default_log_path(storage_path)
 
 
@@ -214,12 +190,11 @@ def main() -> None:
             sys.exit(1)
 
 def _prepare_env() -> Path:
-    """Resolve config/data paths, ensure config has data path set, and export RAG_CONFIG_PATH."""
-    from rag_mcp.paths import resolve_config_path, resolve_data_path
+    """Resolve the config path and export it as RAG_CONFIG_PATH. The server and
+    the indexer resolve storage.path themselves (paths.apply_storage_path)."""
+    from rag_mcp.paths import resolve_config_path
 
     cfg_path = resolve_config_path()
-    data_path = resolve_data_path()
-    _ensure_data_path_in_config(cfg_path, data_path)
 
     import os
     os.environ.setdefault("RAG_CONFIG_PATH", str(cfg_path))

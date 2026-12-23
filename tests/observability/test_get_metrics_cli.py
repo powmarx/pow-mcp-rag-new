@@ -191,12 +191,30 @@ def test_relative_storage_path_repo_mode_uses_server_py_dir(tmp_path, monkeypatc
     cfg = tmp_path / "config.yaml"
     cfg.write_text("embedding:\n  model: m\nreranker:\n  enabled: false\nstorage:\n  path: './data'\nprojects: []\n", encoding="utf-8")
     monkeypatch.setenv("RAG_CONFIG_PATH", str(cfg))
-    monkeypatch.setenv("RAG_DATA_PATH", str(tmp_path / "data-dir"))  # must be ignored in this mode
+    monkeypatch.delenv("RAG_DATA_PATH", raising=False)
     fake_server_py = tmp_path / "app" / "server.py"
     monkeypatch.setattr(_server, "find_server_script", lambda: fake_server_py)
 
     snap = json.loads(_run_cli(monkeypatch, capsys, "--json"))
     assert snap["file"]["path"] == str(observability.default_log_path(tmp_path / "app" / "data"))
+
+
+def test_rag_data_path_wins_in_repo_mode_too(tmp_path, monkeypatch, capsys):
+    """RAG_DATA_PATH comes first for every entry point (paths.resolve_storage_path),
+    as it does for server.py, which the Docker image runs with RAG_DATA_PATH=/app/data."""
+    from rag_mcp import _server
+
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text(
+        f"embedding:\n  model: m\nreranker:\n  enabled: false\nstorage:\n  path: '{tmp_path / 'abs'}'\nprojects: []\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("RAG_CONFIG_PATH", str(cfg))
+    monkeypatch.setenv("RAG_DATA_PATH", str(tmp_path / "data-dir"))
+    monkeypatch.setattr(_server, "find_server_script", lambda: tmp_path / "app" / "server.py")
+
+    snap = json.loads(_run_cli(monkeypatch, capsys, "--json"))
+    assert snap["file"]["path"] == str(observability.default_log_path(tmp_path / "data-dir"))
 
 
 def test_real_repo_checkout_cli_and_server_py_agree(tmp_path, monkeypatch, capsys):

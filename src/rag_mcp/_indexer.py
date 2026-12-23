@@ -46,7 +46,7 @@ def _run_inline() -> None:
     import os
     from pathlib import Path
 
-    from rag_mcp.paths import resolve_config_path, resolve_data_path
+    from rag_mcp.paths import apply_storage_path, storage_override_note
     from rag_mcp.chroma_store import ChromaStore
     from rag_mcp.collection_stamp import StampGuardError, identity_of
     from rag_mcp.config_loader import ConfigLoader
@@ -83,10 +83,9 @@ def _run_inline() -> None:
     loader = ConfigLoader(config_path)
     config = loader.load()
 
-    data_path = resolve_data_path()
-    if not Path(config.storage.path).is_absolute():
-        config.storage.path = str(data_path)
-        data_path.mkdir(parents=True, exist_ok=True)
+    apply_storage_path(config.storage)
+    if storage_note := storage_override_note(config.storage):
+        print(storage_note, file=sys.stderr)
 
     # Structured events (embed failures) go to stderr + the same JSONL file
     # the server uses: <storage.path>/observability/events.jsonl.

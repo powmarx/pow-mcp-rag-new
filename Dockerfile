@@ -54,6 +54,7 @@ ENV PYTHONUNBUFFERED=1 \
     HF_HUB_OFFLINE=1 \
     TRANSFORMERS_OFFLINE=1 \
     RAG_CONFIG_PATH=/app/data/config.yaml \
+    RAG_DATA_PATH=/app/data \
     EMBED_MODEL=BAAI/bge-m3 \
     RERANK_MODEL=BAAI/bge-reranker-v2-m3
 

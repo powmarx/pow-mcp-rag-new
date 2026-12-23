@@ -6,9 +6,15 @@ Priority (highest to lowest):
   2. ~/.config/rag-mcp/config.yaml  — XDG user config (pip install)
   3. <repo>/config/config.template.yaml  — bundled template (seed only)
 
-Data directory (ChromaDB storage):
-  1. RAG_DATA_PATH env var
-  2. ~/.local/share/rag-mcp/  — XDG user data
+Data directory (ChromaDB storage), resolve_storage_path():
+  1. RAG_DATA_PATH env var  — explicit override (Docker sets /app/data)
+  2. an absolute storage.path in config.yaml
+  3. a relative or empty storage.path:
+     - repository entry points (server.py, indexer.py): resolved against the
+       repository root, an empty value meaning ./data
+     - the rag-mcp command: ~/.local/share/rag-mcp/ (XDG user data). The
+       relative value itself is not used, so ./data keeps pointing at the
+       same directory it always did.
 """
 
 from __future__ import annotations
@@ -86,6 +92,53 @@ def resolve_data_path() -> Path:
     if env:
         return Path(env)
     return default_data_path()
+
+
+DEFAULT_STORAGE_PATH = "./data"
+
+
+def resolve_storage_path(configured: str | None, repo_root: Path | None = None) -> Path:
+    """The ChromaDB storage directory for a configured ``storage.path``.
+
+    ``repo_root`` is the repository root when a repository entry point
+    (server.py, indexer.py) runs, and None for the rag-mcp command. See the
+    module docstring for the order.
+    """
+    env = os.environ.get("RAG_DATA_PATH", "").strip()
+    if env:
+        return Path(env)
+    value = (configured or "").strip()
+    if value and Path(value).is_absolute():
+        return Path(value)
+    if repo_root is not None:
+        return repo_root / (value or DEFAULT_STORAGE_PATH)
+    return default_data_path()
+
+
+def apply_storage_path(storage, repo_root: Path | None = None) -> Path:
+    """Replace ``storage.path`` with the resolved directory, in place.
+
+    The value read from config.yaml is kept in ``storage.configured_path``,
+    which ``ConfigLoader.save`` writes back, so saving the config never turns
+    a relative path into an absolute one. Calling it twice is harmless.
+    """
+    if storage.configured_path is None:
+        storage.configured_path = storage.path
+    resolved = resolve_storage_path(storage.configured_path, repo_root)
+    storage.path = str(resolved)
+    return resolved
+
+
+def storage_override_note(storage) -> str | None:
+    """The startup line printed when RAG_DATA_PATH replaces a different
+    absolute storage.path from config.yaml, else None."""
+    env = os.environ.get("RAG_DATA_PATH", "").strip()
+    configured = (storage.configured_path or "").strip()
+    if not env or not configured or not Path(configured).is_absolute():
+        return None
+    if Path(configured) == Path(env):
+        return None
+    return f"[startup] Storage: {env} (RAG_DATA_PATH; config.yaml storage.path {configured} is ignored)"
 
 
 def seed_stub_text() -> str:

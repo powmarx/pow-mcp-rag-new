@@ -106,6 +106,9 @@ class StorageConfig:
     collection_prefix: str = "rag"
     mode: str = "local"  # "local" or "remote" (Phase 2)
     url: str = ""  # Remote ChromaDB URL (Phase 2)
+    # The value read from config.yaml, set by paths.apply_storage_path when it
+    # replaces ``path`` with the resolved directory. save() writes it back.
+    configured_path: str | None = field(default=None, compare=False, repr=False)
 
 
 class ConfigValueError(ValueError):
@@ -587,7 +590,11 @@ class ConfigLoader:
                 "overfetch_factor": config.reranker.overfetch_factor,
             },
             "storage": {
-                "path": config.storage.path,
+                "path": (
+                    config.storage.configured_path
+                    if config.storage.configured_path is not None
+                    else config.storage.path
+                ),
                 "collection_prefix": config.storage.collection_prefix,
                 "mode": config.storage.mode,
                 "url": config.storage.url,

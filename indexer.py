@@ -35,6 +35,7 @@ from rag_mcp.config_loader import ConfigLoader, ProjectConfig, SourcePattern
 from rag_mcp.embedding_generator import EmbeddingGenerator
 from rag_mcp.file_reader import FileReader
 from rag_mcp.indexing_pipeline import IndexingPipeline
+from rag_mcp.paths import apply_storage_path, storage_override_note
 from rag_mcp.pdf_converter import PDFConverter
 from rag_mcp.source_scanner import build_index_extension_patterns
 
@@ -102,9 +103,12 @@ def main():
     loader = ConfigLoader(CONFIG_PATH)
     try:
         config = loader.load()
+        apply_storage_path(config.storage, SCRIPT_DIR)
     except (FileNotFoundError, ValueError) as e:
         console.print(f"[red]Error loading config: {e}[/red]")
         sys.exit(1)
+    if storage_note := storage_override_note(config.storage):
+        print(storage_note, file=sys.stderr)
     _configure_event_log(config)
 
     # Load embedding model
@@ -197,6 +201,7 @@ def handle_list_projects(args):
     loader = ConfigLoader(CONFIG_PATH)
     try:
         config = loader.load()
+        apply_storage_path(config.storage, SCRIPT_DIR)
     except (FileNotFoundError, ValueError) as e:
         console.print(f"[red]Error loading config: {e}[/red]")
         sys.exit(1)
@@ -233,6 +238,7 @@ def handle_add_project(args):
     loader = ConfigLoader(CONFIG_PATH)
     try:
         config = loader.load()
+        apply_storage_path(config.storage, SCRIPT_DIR)
     except FileNotFoundError:
         console.print(f"[red]Error: Config file not found: {CONFIG_PATH}[/red]")
         sys.exit(1)
@@ -302,6 +308,7 @@ def handle_add_folder(args):
     loader = ConfigLoader(CONFIG_PATH)
     try:
         config = loader.load()
+        apply_storage_path(config.storage, SCRIPT_DIR)
     except (FileNotFoundError, ValueError) as e:
         console.print(f"[red]Error loading config: {e}[/red]")
         sys.exit(1)
@@ -408,6 +415,7 @@ def handle_add_pattern(args):
     loader = ConfigLoader(CONFIG_PATH)
     try:
         config = loader.load()
+        apply_storage_path(config.storage, SCRIPT_DIR)
     except (FileNotFoundError, ValueError) as e:
         console.print(f"[red]Error loading config: {e}[/red]")
         sys.exit(1)
@@ -513,9 +521,12 @@ def handle_estimate(args):
     loader = ConfigLoader(CONFIG_PATH)
     try:
         config = loader.load()
+        apply_storage_path(config.storage, SCRIPT_DIR)
     except (FileNotFoundError, ValueError) as e:
         console.print(f"[red]Error loading config: {e}[/red]")
         sys.exit(1)
+    if storage_note := storage_override_note(config.storage):
+        print(storage_note, file=sys.stderr)
 
     from rag_mcp.file_reader import FileReader
     from rag_mcp.chunker import Chunker
@@ -596,6 +607,7 @@ def handle_convert_pdfs(args):
     loader = ConfigLoader(CONFIG_PATH)
     try:
         config = loader.load()
+        apply_storage_path(config.storage, SCRIPT_DIR)
     except (FileNotFoundError, ValueError) as e:
         console.print(f"[red]Error loading config: {e}[/red]")
         sys.exit(1)
