@@ -99,13 +99,15 @@ class SearchEnv:
     ):
         """A collection ``rag_<project>`` with one chunk per ``(file_path, text)``.
         ``stamp=None`` builds an unstamped (1.2.1) collection. The project is
-        added to the config, so the tools search it (config_loader.project_state)."""
+        added to config.yaml, so the tools search it (config_loader.project_state)."""
         from rag_mcp.config_loader import ProjectConfig
 
         if all(p.name != project for p in self.config.projects):
             self.config.projects.append(
                 ProjectConfig(name=project, description=project, base_path=str(self.tmp_path))
             )
+            # The tools change config.yaml from the file (ConfigLoader.update).
+            self.loader.save(self.config)
         metadata = {"description": project, "hnsw:space": "cosine"}
         if stamp is not None:
             metadata.update(stamp_metadata(stamp))

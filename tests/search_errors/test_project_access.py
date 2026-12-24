@@ -152,8 +152,10 @@ def test_remove_project_keeps_the_index(env):
 def test_add_project_re_activates_and_the_index_is_searchable_again(three):
     rem = next(p for p in three.config.projects if p.name == "rem")
     rem.sources = [SourcePattern(pattern="**/*.md", type="documentation", description="Docs")]
+    three.loader.save(three.config)
     out = management._add_project_sync("rem", str(three.tmp_path))
     assert out == "Project 'rem' re-activated (was marked as removed). Its sources are kept."
+    rem = next(p for p in three.config.projects if p.name == "rem")
     assert rem.removed is False and rem.sources[0].pattern == "**/*.md"
     assert "Project: rem" in search._search_docs_sync("install", project="rem")
 

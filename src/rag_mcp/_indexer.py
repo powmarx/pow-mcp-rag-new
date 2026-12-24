@@ -272,7 +272,7 @@ def _handle_add_project(args, config, loader, console, *, repo_root: Path | None
     """Auto-detect a project's structure and register it in config.yaml
     (does not index). ``repo_root`` picks the command the last line suggests."""
     from rag_mcp.auto_detector import ProjectAutoDetector
-    from rag_mcp.config_loader import ProjectConfig, SourcePattern
+    from rag_mcp.config_loader import ProjectConfig, SourcePattern, put_project, set_project_removed
     from rag_mcp.source_scanner import build_index_extension_patterns
 
     if not args.name:
@@ -287,8 +287,7 @@ def _handle_add_project(args, config, loader, console, *, repo_root: Path | None
 
     removed = next((p for p in config.projects if p.name == args.name and p.removed), None)
     if removed is not None:
-        removed.removed = False
-        loader.save(config)
+        loader.update(set_project_removed(args.name, False), into=config)
         console.print(f"[green]Project '{args.name}' re-activated (was marked as removed). Its sources are kept.[/green]")
         console.print(f"Run [cyan]{escape(index_command('--project', args.name))}[/cyan] to index it.")
         return
@@ -320,10 +319,8 @@ def _handle_add_project(args, config, loader, console, *, repo_root: Path | None
     if args.name in existing_names:
         console.print(f"\n[yellow]Warning: Project '{args.name}' already exists in config.yaml[/yellow]")
         console.print("The existing entry will be replaced.")
-        config.projects = [p for p in config.projects if p.name != args.name]
 
-    config.projects.append(new_project)
-    loader.save(config)
+    loader.update(put_project(new_project), into=config)
 
     console.print(f"\n[green]Project '{args.name}' added to config.yaml[/green]")
     console.print(f"Run [cyan]{escape(index_command('--project', args.name))}[/cyan] to index it.")
@@ -336,7 +333,7 @@ def _handle_add_folder(args, config, loader, console) -> None:
     from rag_mcp.chroma_store import ChromaStore
     from rag_mcp.collection_stamp import identity_of
     from rag_mcp.chunker import Chunker, chunk_metadatas
-    from rag_mcp.config_loader import SourcePattern
+    from rag_mcp.config_loader import SourcePattern, append_source
     from rag_mcp.embedding_generator import EmbeddingGenerator
     from rag_mcp.file_reader import FileReader
     from rag_mcp.tools.helpers import FILE_TYPE_MAP
@@ -430,12 +427,11 @@ def _handle_add_folder(args, config, loader, console) -> None:
     config_pattern = f"{relative_dir_str}/{args.pattern}"
     existing_patterns = {s.pattern for s in project_config.sources}
     if config_pattern not in existing_patterns:
-        project_config.sources.append(SourcePattern(
+        loader.update(append_source(args.project, SourcePattern(
             pattern=config_pattern,
             type="source",
             description=f"Manually added folder: {relative_dir_str}",
-        ))
-        loader.save(config)
+        )), into=config)
 
     console.print(f"\n[green]Folder indexed and saved to config![/green]")
     console.print(f"  Folder: {relative_dir_str}")
@@ -452,7 +448,7 @@ def _handle_add_pattern(args, config, loader, console) -> None:
     from rag_mcp.chroma_store import ChromaStore
     from rag_mcp.collection_stamp import identity_of
     from rag_mcp.chunker import Chunker, chunk_metadatas
-    from rag_mcp.config_loader import SourcePattern
+    from rag_mcp.config_loader import SourcePattern, append_source
     from rag_mcp.embedding_generator import EmbeddingGenerator
     from rag_mcp.file_reader import FileReader
     from rag_mcp.tools.helpers import FILE_TYPE_MAP
@@ -484,8 +480,10 @@ def _handle_add_pattern(args, config, loader, console) -> None:
 
     if not files:
         if pattern_is_new:
-            project_config.sources.append(SourcePattern(pattern=args.pattern, type=args.type, description=desc))
-            loader.save(config)
+            loader.update(
+                append_source(args.project, SourcePattern(pattern=args.pattern, type=args.type, description=desc)),
+                into=config,
+            )
         console.print(f"\n[yellow]Pattern saved to config (no files matched yet).[/yellow]")
         console.print(f"  Project: {args.project}")
         console.print(f"  Pattern: {args.pattern}")
@@ -541,8 +539,10 @@ def _handle_add_pattern(args, config, loader, console) -> None:
         indexed_files += 1
 
     if pattern_is_new:
-        project_config.sources.append(SourcePattern(pattern=args.pattern, type=args.type, description=desc))
-        loader.save(config)
+        loader.update(
+            append_source(args.project, SourcePattern(pattern=args.pattern, type=args.type, description=desc)),
+            into=config,
+        )
 
     console.print(f"\n[green]Pattern indexed and saved to config![/green]")
     console.print(f"  Project: {args.project}")

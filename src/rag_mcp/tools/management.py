@@ -7,6 +7,12 @@ import anyio
 
 from rag_mcp.tools import ToolContext
 from rag_mcp.commands import index_command
+from rag_mcp.config_loader import (
+    append_source,
+    drop_project,
+    put_project,
+    set_project_removed,
+)
 from rag_mcp.tools.helpers import (
     FILE_TYPE_MAP,
     ToolCall,
@@ -68,8 +74,7 @@ def _add_project_sync(name: str, path: str) -> str:
         # Check if it's a removed project — re-activate it
         for p in _ctx.config.projects:
             if p.name == name and p.removed:
-                p.removed = False
-                _ctx.loader.save(_ctx.config)
+                _ctx.loader.update(set_project_removed(name, False), into=_ctx.config)
                 return call.ok(
                     0,
                     f"Project '{name}' re-activated (was marked as removed). Its sources are kept.",
@@ -95,8 +100,7 @@ def _add_project_sync(name: str, path: str) -> str:
         sources=sources,
     )
 
-    _ctx.config.projects.append(new_project)
-    _ctx.loader.save(_ctx.config)
+    _ctx.loader.update(put_project(new_project), into=_ctx.config)
 
     class SilentConsole:
         def print(self, *args, **kwargs):
@@ -124,11 +128,10 @@ def _add_project_sync(name: str, path: str) -> str:
     except Exception as e:
         # Roll back the config entry so a failed add doesn't leave a phantom
         # project in config.yaml with no collection behind it.
-        if new_project in _ctx.config.projects:
-            _ctx.config.projects.remove(new_project)
         try:
-            _ctx.loader.save(_ctx.config)
+            _ctx.loader.update(drop_project(name), into=_ctx.config)
         except Exception as save_error:
+            _ctx.config.projects = [p for p in _ctx.config.projects if p is not new_project]
             return call.error(
                 f"Error: Indexing failed for project '{name}': {e}\n"
                 f"  Additionally, rolling back config.yaml failed: {save_error}"
@@ -272,12 +275,11 @@ def _add_file_sync(file_path: str, project: str) -> str:
     pattern_str = relative_str
     existing_patterns = {s.pattern for s in project_config.sources}
     if pattern_str not in existing_patterns:
-        project_config.sources.append(SourcePattern(
+        _ctx.loader.update(append_source(project, SourcePattern(
             pattern=pattern_str,
             type=file_type,
             description=f"Manually added: {target.name}",
-        ))
-        _ctx.loader.save(_ctx.config)
+        )), into=_ctx.config)
 
     return call.ok(
         len(chunks),
@@ -414,12 +416,11 @@ def _add_folder_sync(folder_path: str, project: str, pattern: str = "**/*") -> s
     config_pattern = f"{relative_dir_str}/{pattern}"
     existing_patterns = {s.pattern for s in project_config.sources}
     if config_pattern not in existing_patterns:
-        project_config.sources.append(SourcePattern(
+        _ctx.loader.update(append_source(project, SourcePattern(
             pattern=config_pattern,
             type="source",
             description=f"Manually added folder: {relative_dir_str}",
-        ))
-        _ctx.loader.save(_ctx.config)
+        )), into=_ctx.config)
 
     return call.ok(
         total_chunks,
@@ -519,8 +520,10 @@ def _add_pattern_sync(
         existing_patterns = {s.pattern for s in project_config.sources}
         if pattern not in existing_patterns:
             desc = description or f"Manually added pattern: {pattern}"
-            project_config.sources.append(SourcePattern(pattern=pattern, type=type, description=desc))
-            _ctx.loader.save(_ctx.config)
+            _ctx.loader.update(
+                append_source(project, SourcePattern(pattern=pattern, type=type, description=desc)),
+                into=_ctx.config,
+            )
             return call.ok(
                 0,
                 f"Pattern saved to config (no files matched yet).\n"
@@ -594,8 +597,10 @@ def _add_pattern_sync(
     existing_patterns = {s.pattern for s in project_config.sources}
     pattern_is_new = pattern not in existing_patterns
     if pattern_is_new:
-        project_config.sources.append(SourcePattern(pattern=pattern, type=type, description=desc))
-        _ctx.loader.save(_ctx.config)
+        _ctx.loader.update(
+            append_source(project, SourcePattern(pattern=pattern, type=type, description=desc)),
+            into=_ctx.config,
+        )
 
     lines = [
         f"Pattern indexed and saved to config!\n",
@@ -652,11 +657,9 @@ def remove_project(name: str) -> str:
     except Exception as e:
         print(f"[remove_project] Could not count the chunks of the index: {e}", file=sys.stderr)
 
-    project_config.removed = True
     try:
-        _ctx.loader.save(_ctx.config)
+        _ctx.loader.update(set_project_removed(name, True), into=_ctx.config)
     except Exception as e:
-        project_config.removed = False
         return call.error(f"Error: failed to update config.yaml: {e}")
 
     return call.ok(

@@ -122,11 +122,13 @@ def main():
 
     # Keep curated (non auto-discovered) projects; drop prior auto-discovered
     # entries so the config reflects the current selection.
-    kept = [p for p in config.projects if not p.description.startswith("Auto-discovered")]
-    kept_paths = {_safe_resolve(p.base_path) for p in kept}
-    config.projects = kept
+    def is_auto(p):
+        return p.description.startswith("Auto-discovered")
 
-    added = 0
+    kept_paths = {_safe_resolve(p.base_path) for p in config.projects if not is_auto(p)}
+
+    # The scan runs before the config lock is taken: it can take long.
+    found = []
     for d in selection:
         if _safe_resolve(str(d)) in kept_paths:
             print(f"  [skip] {d.name} (already configured as a curated project)")
@@ -135,17 +137,25 @@ def main():
         if not sources:
             print(f"  [skip] {d.name} (no code or doc files found)")
             continue
-        config.projects.append(ProjectConfig(
+        found.append(ProjectConfig(
             name=d.name,
             description=f"Auto-discovered: {d.name}",
             base_path=str(d).replace("\\", "/"),
             sources=sources,
         ))
         print(f"  [added] {d.name} ({len(sources)} patterns)")
-        added += 1
 
-    loader.save(config)
-    print(f"\nSaved {added} selected project(s) to {config_path.name}")
+    added = []
+
+    def replace_auto_discovered(fresh):
+        # Read again under the lock: another process may have changed it.
+        kept = [p for p in fresh.projects if not is_auto(p)]
+        paths = {_safe_resolve(p.base_path) for p in kept}
+        added[:] = [p for p in found if _safe_resolve(p.base_path) not in paths]
+        fresh.projects = kept + added
+
+    loader.update(replace_auto_discovered)
+    print(f"\nSaved {len(added)} selected project(s) to {config_path.name}")
 
 
 def _resolve_selection(root_dirs, args):

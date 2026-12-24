@@ -57,7 +57,7 @@ class TestRemoveProjectExecution:
         mock_collection.count.return_value = 42
         monkeypatch.setattr(server.store, "get_collection", MagicMock(return_value=mock_collection))
         monkeypatch.setattr(server.store, "delete_collection", MagicMock())
-        monkeypatch.setattr(server.loader, "save", MagicMock())
+        monkeypatch.setattr(server.loader, "update", MagicMock(side_effect=lambda change, into=None: change(server.config)))
 
         result = remove_project(name=proj_name)
 
@@ -70,7 +70,7 @@ class TestRemoveProjectExecution:
         server.store.delete_collection.assert_not_called()
 
         # Verify config was saved
-        server.loader.save.assert_called_once()
+        server.loader.update.assert_called_once()
 
         # Verify response
         assert result == (
@@ -93,7 +93,7 @@ class TestRemoveProjectExecution:
         server.config.projects.append(fake_project)
 
         monkeypatch.setattr(server.store, "get_collection", MagicMock(return_value=None))
-        monkeypatch.setattr(server.loader, "save", MagicMock())
+        monkeypatch.setattr(server.loader, "update", MagicMock(side_effect=lambda change, into=None: change(server.config)))
 
         result = remove_project(name=proj_name)
 
@@ -116,7 +116,7 @@ class TestRemoveProjectExecution:
         mock_collection.count.return_value = 5
         monkeypatch.setattr(server.store, "get_collection", MagicMock(return_value=mock_collection))
         monkeypatch.setattr(server.store, "delete_collection", MagicMock())
-        monkeypatch.setattr(server.loader, "save", MagicMock(side_effect=IOError("disk full")))
+        monkeypatch.setattr(server.loader, "update", MagicMock(side_effect=IOError("disk full")))
 
         result = remove_project(name=proj_name)
 

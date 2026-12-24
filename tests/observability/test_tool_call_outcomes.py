@@ -267,7 +267,7 @@ ERROR_PATHS: list[Row] = [
     ("management", "remove_project", "remove_project", {"name": "nope"}, lambda t, m: make_ctx(t), "Project 'nope' not found"),
     ("management", "remove_project", "remove_project", {"name": "proj"},
      lambda t, m: _with(make_ctx(t, projects=[_project(t)], collection=_collection(["a"])),
-                        lambda c: setattr(c.loader.save, "side_effect", OSError("ro"))),
+                        lambda c: setattr(c.loader.update, "side_effect", OSError("ro"))),
      "Error: failed to update config.yaml: ro"),
     # ---- management.clear_project_index (3) ----
     ("management", "clear_project_index", "clear_project_index", {"name": " "}, lambda t, m: make_ctx(t), "name is required"),
@@ -327,7 +327,7 @@ def _failing_indexer(ctx: ToolContext, monkeypatch, save_fails: bool = False) ->
 
     monkeypatch.setattr(IndexingPipeline, "index_project", lambda self, project, **kw: (_ for _ in ()).throw(RuntimeError("boom")))
     if save_fails:
-        ctx.loader.save.side_effect = [None, OSError("ro")]  # first save (add) ok, rollback save fails
+        ctx.loader.update.side_effect = [ctx.config, OSError("ro")]  # first update (add) ok, rollback fails
     return ctx
 
 

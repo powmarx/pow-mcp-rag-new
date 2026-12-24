@@ -129,9 +129,9 @@ class TestClearProjectIndexExecution:
             MagicMock(return_value=MagicMock(count=MagicMock(return_value=5))),
         )
         monkeypatch.setattr(server.store, "delete_collection", MagicMock())
-        monkeypatch.setattr(server.loader, "save", MagicMock())
+        monkeypatch.setattr(server.loader, "update", MagicMock())
 
         clear_project_index(name=proj_name)
 
-        # save should NOT be called
-        server.loader.save.assert_not_called()
+        # config.yaml should NOT be changed
+        server.loader.update.assert_not_called()

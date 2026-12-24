@@ -2,8 +2,9 @@
 
 import contextvars
 import functools
+import sys
 import time
-from typing import Any
+from typing import Any, Callable
 
 from rag_mcp import observability
 
@@ -142,6 +143,27 @@ class ToolCall:
         self._finish()
 
 
+# Runs before the outermost tool body: ToolContext.refresh_config of the
+# context that register_all_tools registered, so each tool sees the project
+# list of the current config.yaml. None in the indexer.
+_before_tool: Callable[[], None] | None = None
+
+
+def set_before_tool(hook: Callable[[], None] | None) -> None:
+    global _before_tool
+    _before_tool = hook
+
+
+def _run_before_tool() -> None:
+    hook = _before_tool
+    if hook is None:
+        return
+    try:
+        hook()
+    except Exception as exc:
+        print(f"[config] Could not check config.yaml for changes: {exc}", file=sys.stderr)
+
+
 def guard_tool(fn):
     """Decorator for every function whose body creates a ``ToolCall``.
 
@@ -153,11 +175,14 @@ def guard_tool(fn):
     reported: ``KeyboardInterrupt`` and ``SystemExit`` pass through, but the
     current call is still restored. ``functools.wraps`` keeps the name,
     docstring and signature, which FastMCP reads to build the tool schema.
+    An outermost call first runs the hook of ``set_before_tool``.
     """
 
     @functools.wraps(fn)
     def wrapper(*args: Any, **kwargs: Any):
         before = _current_call.get()
+        if before is None:
+            _run_before_tool()
         try:
             return fn(*args, **kwargs)
         except Exception as exc:

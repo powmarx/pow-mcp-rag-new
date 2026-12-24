@@ -100,14 +100,19 @@ _TOOL_MODULES = ("search", "documents", "management", "logs", "metrics")
 @pytest.fixture(autouse=True)
 def _restore_tool_ctx():
     """Undo any test's changes to the module-level ``_ctx`` in rag_mcp.tools.*
+    and to the hook that ``guard_tool`` runs before a tool (set_before_tool).
 
     ``register_all_tools()`` and direct ``mod._ctx = ...`` assignments replace
     shared singletons that tests in other packages rely on.
     """
     import importlib
 
+    from rag_mcp.tools import helpers
+
     mods = [importlib.import_module(f"rag_mcp.tools.{n}") for n in _TOOL_MODULES]
     saved = {m: getattr(m, "_ctx", None) for m in mods}
+    saved_hook = helpers._before_tool
     yield
     for m, ctx in saved.items():
         m._ctx = ctx
+    helpers.set_before_tool(saved_hook)

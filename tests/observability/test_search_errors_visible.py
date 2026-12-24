@@ -170,6 +170,8 @@ def _mgmt_ctx(delete_exc):
     col.count.return_value = 7
     ctx.store.get_collection.return_value = col
     ctx.store.delete_collection.side_effect = delete_exc
+    # ConfigLoader.update applies the change to the config in memory.
+    ctx.loader.update.side_effect = lambda change, into=None: change(ctx.config)
     return ctx
 
 

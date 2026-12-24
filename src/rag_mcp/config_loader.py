@@ -8,12 +8,14 @@ Shared between the indexer CLI and the MCP server.
 from __future__ import annotations
 
 import re
+import threading
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 import yaml
 
+from rag_mcp.config_lock import config_lock, file_stamp, write_atomic
 from rag_mcp.model_defaults import RECOMMENDED_EMBEDDING_MODEL, RECOMMENDED_RERANKER_MODEL
 from rag_mcp.log.parsing.config_models import (
     LogPatternConfig,
@@ -182,6 +184,71 @@ def project_state(config: "AppConfig", name: str) -> str:
     return PROJECT_NOT_CONFIGURED
 
 
+# ---------------------------------------------------------------------------
+# Changes for ConfigLoader.update: each one changes the config read from disk
+# in place, and changes nothing when the project is gone.
+# ---------------------------------------------------------------------------
+
+
+def find_project(config: "AppConfig", name: str) -> "ProjectConfig | None":
+    return next((p for p in config.projects if p.name == name), None)
+
+
+def set_project_removed(name: str, removed: bool) -> Callable[["AppConfig"], None]:
+    def change(config: "AppConfig") -> None:
+        project = find_project(config, name)
+        if project is not None:
+            project.removed = removed
+    return change
+
+
+def put_project(new_project: "ProjectConfig") -> Callable[["AppConfig"], None]:
+    """Add the project, or replace the entry with the same name."""
+    def change(config: "AppConfig") -> None:
+        config.projects = [p for p in config.projects if p.name != new_project.name]
+        config.projects.append(new_project)
+    return change
+
+
+def drop_project(name: str) -> Callable[["AppConfig"], None]:
+    def change(config: "AppConfig") -> None:
+        config.projects = [p for p in config.projects if p.name != name]
+    return change
+
+
+def append_source(project_name: str, source: "SourcePattern") -> Callable[["AppConfig"], None]:
+    """Add the source pattern unless the project already has it."""
+    def change(config: "AppConfig") -> None:
+        project = find_project(config, project_name)
+        if project is not None and source.pattern not in {s.pattern for s in project.sources}:
+            project.sources.append(source)
+    return change
+
+
+def restart_reason(current: "AppConfig", fresh: "AppConfig") -> str | None:
+    """The sections of config.yaml that changed and that a running server
+    applies only after a restart (the models and the storage), or None."""
+    changed = []
+    if (current.embedding.model, current.embedding.query_instruction) != (
+        fresh.embedding.model, fresh.embedding.query_instruction
+    ):
+        changed.append("embedding")
+    if (current.reranker.enabled, current.reranker.model) != (
+        fresh.reranker.enabled, fresh.reranker.model
+    ):
+        changed.append("reranker")
+    current_path = (
+        current.storage.configured_path
+        if current.storage.configured_path is not None
+        else current.storage.path
+    )
+    if (current_path, current.storage.collection_prefix, current.storage.mode, current.storage.url) != (
+        fresh.storage.path, fresh.storage.collection_prefix, fresh.storage.mode, fresh.storage.url
+    ):
+        changed.append("storage")
+    return ", ".join(changed) or None
+
+
 def reranker_not_configured_warning(config: "AppConfig", config_path: str | Path) -> str | None:
     """The startup warning when the reranker is enabled but names no model,
     else None. Search then keeps the vector-search order."""
@@ -215,6 +282,12 @@ class ConfigLoader:
 
     def __init__(self, config_path: Path):
         self.config_path = config_path
+        # config_lock.file_stamp of the file as this loader last read or
+        # wrote it. ToolContext.refresh_config compares it with the file.
+        self.loaded_stamp: tuple[int, int, int] | None = None
+        # Keeps the threads of one process apart: update, save and
+        # ToolContext.refresh_config (config_lock keeps processes apart).
+        self.mutex = threading.RLock()
 
     @staticmethod
     def _validate_regex(pattern: str, context: str) -> None:
@@ -239,19 +312,55 @@ class ConfigLoader:
         if not self.config_path.exists():
             raise FileNotFoundError(f"Config file not found: {self.config_path}")
 
+        # The stamp is taken before the read: a write in between changes the
+        # file again, and the next refresh reads it once more.
+        stamp = file_stamp(self.config_path)
         with open(self.config_path, "r", encoding="utf-8") as f:
             raw = yaml.safe_load(f)
 
         if not raw:
             raise ValueError(f"Config file is empty: {self.config_path}")
 
-        return self._parse_config(raw)
+        config = self._parse_config(raw)
+        self.loaded_stamp = stamp
+        return config
 
     def save(self, config: AppConfig) -> None:
-        """Write config back to YAML (used by --add-project)."""
+        """Write the whole config to config.yaml, atomically and under the
+        config lock. A config read some time ago overwrites the changes other
+        processes made since: to change some entries, use ``update``."""
+        with self.mutex, config_lock(self.config_path):
+            self._write(config)
+
+    def update(self, change: Callable[[AppConfig], None], into: AppConfig | None = None) -> AppConfig:
+        """Read config.yaml, apply ``change`` and write the result, under the
+        config lock, so the changes another rag-mcp process made since this
+        one read the file are kept (config_lock). ``change`` edits the
+        AppConfig it gets in place (``put_project``, ``append_source`` and the
+        other changes above). The file is not written when nothing changed.
+
+        ``into`` is the config this process works with: its project list is
+        replaced by the new one. The other sections of ``into`` are kept, as
+        a running server applies a change of model or storage only after a
+        restart. Returns the config as read and changed.
+        """
+        with self.mutex, config_lock(self.config_path):
+            fresh = self.load()
+            before = self._serialize_config(fresh)
+            change(fresh)
+            if self._serialize_config(fresh) != before:
+                self._write(fresh)
+            # Inside the lock, so two threads set the lists in the order of
+            # their writes.
+            if into is not None:
+                into.projects = fresh.projects
+        return fresh
+
+    def _write(self, config: AppConfig) -> None:
         data = self._serialize_config(config)
-        with open(self.config_path, "w", encoding="utf-8") as f:
-            yaml.dump(data, f, default_flow_style=False, sort_keys=False, allow_unicode=True)
+        text = yaml.dump(data, default_flow_style=False, sort_keys=False, allow_unicode=True)
+        write_atomic(self.config_path, text)
+        self.loaded_stamp = file_stamp(self.config_path)
 
     def expand_path(self, path: str) -> str:
         """Expand ~ and ${VAR_NAME} environment variables in paths. Returns resolved absolute path."""

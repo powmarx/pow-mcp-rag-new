@@ -53,7 +53,8 @@ def _make_ctx(tmp_path: Path, projects: list | None = None):
     mock_store.upsert_chunks = MagicMock()
 
     mock_loader = MagicMock()
-    mock_loader.save = MagicMock()
+    # ConfigLoader.update applies the change to the config in memory.
+    mock_loader.update.side_effect = lambda change, into=None: change(config)
 
     mock_embedding_gen = MagicMock()
     mock_embedding_gen.encode.return_value = [[0.1] * 384]  # one embedding per call
@@ -109,7 +110,7 @@ class TestAddPatternHappyPath:
         assert "doc/specs/**/*.md" in result
         assert "test_proj" in result
         # Config should have been saved with the new pattern
-        loader.save.assert_called_once()
+        loader.update.assert_called_once()
         patterns = [s.pattern for s in ctx.config.projects[0].sources]
         assert "doc/specs/**/*.md" in patterns
         # Store should have received chunks
@@ -159,7 +160,7 @@ class TestAddPatternNoMatch:
         )
 
         assert "no files matched" in result.lower() or "No files matched" in result or "saved to config" in result.lower()
-        loader.save.assert_called_once()
+        loader.update.assert_called_once()
         patterns = [s.pattern for s in ctx.config.projects[0].sources]
         assert "nonexistent/**/*.md" in patterns
         # No indexing should have happened
@@ -186,7 +187,7 @@ class TestAddPatternNoMatch:
         patterns = [s.pattern for s in ctx.config.projects[0].sources]
         assert patterns.count("nonexistent/**/*.md") == 1
         # No new save needed (nothing changed)
-        loader.save.assert_not_called()
+        loader.update.assert_not_called()
 
 
 class TestAddPatternDuplicate:
@@ -212,7 +213,7 @@ class TestAddPatternDuplicate:
         # Index should be updated
         ctx.store.upsert_chunks.assert_called()
         # Config not saved again (pattern already there)
-        loader.save.assert_not_called()
+        loader.update.assert_not_called()
 
 
 def _default_projects(tmp_path):
