@@ -147,8 +147,7 @@ def test_docker_mode_custom_server_name():
         assert "rag-mcp" not in config["mcpServers"], "default name should not appear"
         entry = config["mcpServers"]["my-rag"]
         assert entry["command"] == "docker"
-        assert "python" in entry["args"]
-        assert "server.py" in entry["args"]
+        assert entry["args"][-2:] == ["rag-mcp", "serve"]
         print("  PASS: docker mode --server-name writes under custom key")
 
 
@@ -177,10 +176,15 @@ def test_docker_mode_entry_content():
         assert "run" in args
         assert "-i" in args
         assert "--rm" in args
-        assert "my-rag-image:latest" in args
-        assert "--no-reindex" in args
+        assert args[-3:] == ["my-rag-image:latest", "rag-mcp", "serve"]
+        assert "--no-reindex" not in args
         assert "C:/Users/test/GIT:/projects:ro" in args
         assert "rag-mcp-data:/app/data" in args
+        # The messages inside the container show the indexer with these names.
+        assert args[args.index("-e") + 1] == (
+            'RAG_INDEX_COMMAND=docker run --rm -v "C:/Users/test/GIT:/projects:ro" '
+            "-v rag-mcp-data:/app/data my-rag-image:latest rag-mcp index"
+        )
         print("  PASS: docker mode entry has correct docker run args")
 
 

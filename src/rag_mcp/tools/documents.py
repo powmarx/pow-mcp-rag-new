@@ -3,6 +3,7 @@
 import anyio
 
 from rag_mcp.tools import ToolContext
+from rag_mcp.commands import index_command
 from rag_mcp.tools.helpers import (
     ToolCall,
     guard_tool,
@@ -94,7 +95,7 @@ def list_projects() -> str:
     all_collections = _ctx.store.list_collections()
 
     if not all_collections:
-        return call.ok(0, "No projects indexed yet. Run 'python indexer.py' to index your projects.")
+        return call.ok(0, f"No projects indexed yet. Run `{index_command()}` to index your projects.")
 
     # Only active projects are listed. The others are named in one line, so
     # an index that is kept but not searchable is never silent.

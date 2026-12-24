@@ -13,6 +13,7 @@ from rag_mcp.log.timestamps import (
     parse_time_filter,
 )
 from rag_mcp.tools import ToolContext
+from rag_mcp.commands import index_command
 from rag_mcp.tools.helpers import (
     ToolCall,
     accessible_collections,
@@ -357,7 +358,7 @@ def _search_logs_sync(
         if failed:
             # Collections were listed but none could be opened.
             return call.error(diag.all_failed_text("search_logs", failed))
-        return call.error("No indexed collections found. Run 'python indexer.py' first.")
+        return call.error(f"No indexed collections found. Run `{index_command()}` first.")
 
     # --- Build where clause ---
     where_filter = _build_log_where_filter(

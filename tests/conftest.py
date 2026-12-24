@@ -50,6 +50,19 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
 
 
 @pytest.fixture(autouse=True)
+def _default_index_command():
+    """server.py and indexer.py record their checkout in rag_mcp.commands, which
+    changes the indexer command every message shows. A server built during
+    collection (tests/mcp_tools/server_app.py) or by a test must not change
+    the command another test sees, so each test starts as the rag-mcp command."""
+    from rag_mcp import commands
+
+    commands.reset_entry()
+    yield
+    commands.reset_entry()
+
+
+@pytest.fixture(autouse=True)
 def _wait_for_server_threads():
     """A server built by a test (rag_mcp._server.build_server) starts threads
     named rag-mcp-* that print to stderr when they end. Wait for them before

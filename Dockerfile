@@ -67,6 +67,7 @@ ENV PYTHONUNBUFFERED=1 \
     TRANSFORMERS_OFFLINE=1 \
     RAG_CONFIG_PATH=/app/data/config.yaml \
     RAG_DATA_PATH=/app/data \
+    RAG_RUNTIME=docker \
     EMBED_MODEL=BAAI/bge-m3 \
     RERANK_MODEL=BAAI/bge-reranker-v2-m3
 

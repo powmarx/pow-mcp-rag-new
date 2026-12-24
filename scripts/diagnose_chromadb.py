@@ -274,9 +274,11 @@ def check_collections(to_probe: list[tuple[str, str]]) -> None:
             flag(
                 f"{collection_name}: CRASHED (exit code {result['returncode']}, likely SIGSEGV) "
                 f"at stage='{result.get('stage', '?')}' — corrupted HNSW vector index. "
-                f"Fix: reindex the project with --reset. Docker: docker run --rm -v \"$SRC:/projects:ro\" "
-                f"-v rag-mcp-data:/app/data rag-mcp:latest python indexer.py --reset --project {project_name}\n"
-                f"     pip, uvx or a repository checkout: rag-mcp index --reset --project {project_name}"
+                f"Fix: reindex the project with --reset.\n"
+                f"     Docker: docker run --rm -v \"$SRC:/projects:ro\" -v rag-mcp-data:/app/data "
+                f"rag-mcp:latest rag-mcp index --reset --project {project_name}\n"
+                f"     pip or uv tool: rag-mcp index --reset --project {project_name}\n"
+                f"     repository checkout: python indexer.py --reset --project {project_name}"
             )
             if result.get("stderr"):
                 print(f"    stderr tail: {result['stderr'][-500:]}")

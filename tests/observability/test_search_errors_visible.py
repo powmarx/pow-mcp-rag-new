@@ -87,7 +87,7 @@ def test_listed_but_none_opened_is_an_error_and_an_empty_listing_is_unchanged(us
         "Error: search_docs failed for all collections.\nrag_a: RuntimeError: cannot open rag_a"
     )
     use_ctx(_ctx([]))
-    assert search._search_docs_sync("alpha") == "No indexed collections found. Run 'python indexer.py' first."
+    assert search._search_docs_sync("alpha") == "No indexed collections found. Run `rag-mcp index` first."
 
 
 def test_named_project_with_a_failing_store_is_not_reported_as_not_found(use_ctx):

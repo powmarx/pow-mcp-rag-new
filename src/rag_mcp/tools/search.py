@@ -5,6 +5,7 @@ import anyio
 import math
 
 from rag_mcp.tools import ToolContext
+from rag_mcp.commands import index_command
 from rag_mcp.tools.helpers import (
     ToolCall,
     accessible_collections,
@@ -140,7 +141,7 @@ def _search_docs_sync(
             # Collections were listed but none could be opened.
             call.all_failed, call.failed_collections = True, failed
             return call.error(diag.all_failed_text(client_tool, failed))
-        return call.error("No indexed collections found. Run 'python indexer.py' first.")
+        return call.error(f"No indexed collections found. Run `{index_command()}` first.")
 
     succeeded_here = False
 

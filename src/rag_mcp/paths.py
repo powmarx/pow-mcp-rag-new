@@ -186,7 +186,9 @@ def _seed_config(target: Path) -> None:
     if template.exists():
         shutil.copy(template, target)
         print(f"[config] Created config at {target}", file=sys.stderr)
-        print(f"[config] Edit it to add your projects, then run: rag-mcp index", file=sys.stderr)
+        from rag_mcp.commands import index_command
+
+        print(f"[config] Edit it to add your projects, then run: {index_command()}", file=sys.stderr)
         return
 
     # No template found — create minimal stub so the app can start.

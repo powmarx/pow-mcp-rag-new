@@ -58,3 +58,11 @@ def test_rag_mcp_index_and_indexer_py_list_the_same_projects():
     package = _run("rag-mcp", "index", "--list-projects").stdout
     shim = _run("python", "indexer.py", "--list-projects").stdout
     assert package == shim
+
+
+def test_the_indexer_command_shown_is_the_docker_form():
+    out = _run("python", "-c", "from rag_mcp.commands import index_command; print(index_command('--reset'))").stdout
+    assert out.strip() == (
+        'docker run --rm -v "<projects folder>:/projects:ro" -v rag-mcp-data:/app/data '
+        "rag-mcp:latest rag-mcp index --reset"
+    )

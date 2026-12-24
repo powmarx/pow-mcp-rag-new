@@ -6,6 +6,7 @@ from pathlib import Path
 import anyio
 
 from rag_mcp.tools import ToolContext
+from rag_mcp.commands import index_command
 from rag_mcp.tools.helpers import (
     FILE_TYPE_MAP,
     ToolCall,
@@ -206,7 +207,7 @@ def _add_file_sync(file_path: str, project: str) -> str:
 
     collection = _ctx.store.get_collection(project)
     if collection is None:
-        return call.error(f"Error: Project '{project}' has no index. Run the indexer first.")
+        return call.error(f"Error: Project '{project}' has no index. Run `{index_command('--project', project)}` first.")
     rejection = stamp_rejection(_ctx.store, collection)
     if rejection is not None:
         return call.error(rejection)
@@ -336,7 +337,7 @@ def _add_folder_sync(folder_path: str, project: str, pattern: str = "**/*") -> s
 
     collection = _ctx.store.get_collection(project)
     if collection is None:
-        return call.error(f"Error: Project '{project}' has no index. Run the indexer first.")
+        return call.error(f"Error: Project '{project}' has no index. Run `{index_command('--project', project)}` first.")
     rejection = stamp_rejection(_ctx.store, collection)
     if rejection is not None:
         return call.error(rejection)
@@ -501,7 +502,7 @@ def _add_pattern_sync(
 
     collection = _ctx.store.get_collection(project)
     if collection is None:
-        return call.error(f"Error: Project '{project}' has no index. Run the indexer first.")
+        return call.error(f"Error: Project '{project}' has no index. Run `{index_command('--project', project)}` first.")
     rejection = stamp_rejection(_ctx.store, collection)
     if rejection is not None:
         return call.error(rejection)

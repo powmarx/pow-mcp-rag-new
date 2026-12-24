@@ -93,7 +93,7 @@ def test_r5_4_a_single_named_project_that_failed_is_an_error(env, failing):
 
 
 def test_r5_4_empty_listing_and_missing_project_keep_their_texts(env):
-    assert search._search_docs_sync("text") == "No indexed collections found. Run 'python indexer.py' first."
+    assert search._search_docs_sync("text") == "No indexed collections found. Run `rag-mcp index` first."
     assert search._search_docs_sync("text", project="nope").startswith("Error: Project 'nope' not found")
 
 

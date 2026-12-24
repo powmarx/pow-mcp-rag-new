@@ -16,21 +16,28 @@ from __future__ import annotations
 
 import argparse
 import sys
+from pathlib import Path
+
+# rag_mcp.commands has no dependencies: import it from this checkout, or from
+# the installed package inside the image (where src/ is not copied).
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 CONFIG_PATH = "/app/data/config.yaml"  # RAG_CONFIG_PATH in the image
 
 STEPS = {
     "discovery": "project discovery (python scripts/setup_discover.py exited with an error)",
-    "indexing": "indexing (python indexer.py exited with an error)",
+    "indexing": "indexing (rag-mcp index exited with an error)",
     "mcp": "mcp.json update (python scripts/setup_mcp_config.py exited with an error)",
 }
 MCP_STATUSES = ("written", "skipped", "failed")
 
 
 def index_command(image: str, data_volume: str, projects_root: str, reset: bool = False) -> str:
-    """The reindex command for this deployment (R7.2, R7.4)."""
-    root = projects_root.replace("\\", "/")
-    command = f'docker run --rm -v "{root}:/projects:ro" -v {data_volume}:/app/data {image} python indexer.py'
+    """The reindex command for this deployment (R7.2, R7.4), the same one the
+    server and indexer messages show (rag_mcp.commands)."""
+    from rag_mcp.commands import docker_index_command
+
+    command = docker_index_command(image, data_volume, projects_root)
     return command + " --reset" if reset else command
 
 

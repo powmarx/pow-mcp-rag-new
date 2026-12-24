@@ -195,7 +195,7 @@ docker run --rm ^
     -v "%PROJECTS_FWD%:/projects:ro" ^
     -v "%DATA_VOLUME%:/app/data" ^
     %IMAGE_TAG% ^
-    python indexer.py
+    rag-mcp index
 if errorlevel 1 (
     echo WARNING: Indexing had issues. Review the output above.
     set "FAILED_ARGS=!FAILED_ARGS! --failed indexing"

@@ -37,6 +37,10 @@ import json
 import sys
 from pathlib import Path
 
+# rag_mcp.commands has no dependencies: import it from this checkout, or from
+# the installed package inside the image (where src/ is not copied).
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+
 DEFAULT_AUTO_APPROVE = ["search_docs", "list_projects", "list_files", "get_document"]
 VSCODE_AUTO_APPROVE = DEFAULT_AUTO_APPROVE
 # Suppresses sentence-transformers'/huggingface_hub's network reachability
@@ -111,19 +115,22 @@ def _docker_main():
 
     # Config lives in the data volume (RAG_CONFIG_PATH baked into the image), so
     # the entry only needs the source mount, the data volume, and the image —
-    # no dependency on the pow-mcp-rag-new repo path.
-    # --no-reindex is important: the DB lives in a shared volume, so if the
-    # server auto-reindexed on startup, every Kiro connection would spawn a
-    # concurrent writer and corrupt ChromaDB. Indexing is a separate step
-    # (setup-docker / `docker compose run indexer`).
+    # no dependency on the pow-mcp-rag-new repo path. The server does not
+    # re-index at startup; indexing is a separate step (setup-docker /
+    # `docker compose run indexer`). RAG_INDEX_COMMAND makes the messages show
+    # the indexer command with these names (src/rag_mcp/commands.py).
+    from rag_mcp.commands import ENV_INDEX_COMMAND, docker_index_command
+
+    index_command = docker_index_command(args.image, args.data_volume, projects_dir)
     new_entry = {
         "command": "docker",
         "args": [
             "run", "-i", "--rm",
             "-v", f"{projects_dir}:/projects:ro",
             "-v", f"{args.data_volume}:/app/data",
+            "-e", f"{ENV_INDEX_COMMAND}={index_command}",
             args.image,
-            "python", "server.py", "--no-reindex",
+            "rag-mcp", "serve",
         ],
         "disabled": False,
         "autoApprove": DEFAULT_AUTO_APPROVE,
@@ -167,7 +174,8 @@ def _uvx_main():
     if args.stable:
         exe_path = str(Path.home() / ".local" / "bin" / f"{args.command}.exe").replace("\\", "/")
         command = exe_path
-        run_args = ["serve", "--no-reindex"]
+        run_args = ["serve"]
+        index_command = f"{exe_path} index"
         print(
             f"  [uvx] --stable mode: pointing mcp.json at the persistent tool exe.\n"
             f"        Run this once (or after each rebuild) to install/update it:\n"
@@ -179,13 +187,18 @@ def _uvx_main():
             "--extra-index-url", args.index_url,
             "--from", args.package,
             args.command,
-            "serve", "--no-reindex",
+            "serve",
         ]
+        index_command = f"uvx --extra-index-url {args.index_url} --from {args.package} {args.command} index"
+
+    from rag_mcp.commands import ENV_INDEX_COMMAND
+
+    env = {**DEFAULT_MCP_ENV, ENV_INDEX_COMMAND: index_command}
 
     kiro_entry = {
         "command": command,
         "args": run_args,
-        "env": dict(DEFAULT_MCP_ENV),
+        "env": dict(env),
         "disabled": False,
         "autoApprove": DEFAULT_AUTO_APPROVE,
     }
@@ -197,7 +210,7 @@ def _uvx_main():
             "type": "stdio",
             "command": command,
             "args": run_args,
-            "env": dict(DEFAULT_MCP_ENV),
+            "env": dict(env),
         }
         _write_entry(vscode_path, server_name, vscode_entry, servers_key="servers")
 

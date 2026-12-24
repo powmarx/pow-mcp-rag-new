@@ -93,12 +93,14 @@ def _cli(command: list[str], env_extra: dict[str, str]) -> subprocess.CompletedP
 
 
 def test_indexer_py_and_rag_mcp_index_give_the_same_list(workspace):
+    """Same output, except the indexer command each one shows (rag_mcp.commands)."""
     env = {"RAG_CONFIG_PATH": os.environ["RAG_CONFIG_PATH"]}
     root = _cli([sys.executable, str(_REPO / "indexer.py"), "--list-projects"], env)
     package = _cli([sys.executable, "-m", "rag_mcp.cli", "index", "--list-projects"], env)
     assert root.returncode == package.returncode == 0, root.stderr + package.stderr
-    assert root.stdout == package.stdout
-    assert "No projects indexed yet" in root.stdout
+    checkout = f"{Path(sys.executable).as_posix()} {(_REPO / 'indexer.py').as_posix()}"
+    assert root.stdout == package.stdout.replace("`rag-mcp index`", f"`{checkout}`")
+    assert "No projects indexed yet. Run `rag-mcp index` to index your projects." in package.stdout
 
 
 @pytest.mark.parametrize("command", [["indexer.py"], ["-m", "rag_mcp.cli", "index"]], ids=["root", "rag-mcp"])
@@ -115,17 +117,16 @@ def test_help_works_without_a_config(tmp_path, command):
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    "repo_root, command",
-    [(Path("."), "python indexer.py"), (None, "rag-mcp index")],
-    ids=["checkout", "rag-mcp"],
-)
-def test_add_project_suggests_the_command_of_the_entry_point(workspace, monkeypatch, capsys, repo_root, command):
+@pytest.mark.parametrize("checkout", [True, False], ids=["checkout", "rag-mcp"])
+def test_add_project_suggests_the_command_of_the_entry_point(workspace, monkeypatch, capsys, checkout):
     other = workspace / "other"
     other.mkdir()
     (other / "notes.md").write_text("# Notes\n", encoding="utf-8")
-    _run(monkeypatch, "--add-project", "--name", "other", "--path", str(other), repo_root=repo_root)
-    assert f"Run {command} --project other to index it." in _flat(capsys.readouterr().out)
+    _run(monkeypatch, "--add-project", "--name", "other", "--path", str(other), repo_root=_REPO if checkout else None)
+    command = (
+        f"{Path(sys.executable).as_posix()} {(_REPO / 'indexer.py').as_posix()}" if checkout else "rag-mcp index"
+    )
+    assert _squeezed(f"Run {command} --project other to index it.") in _squeezed(capsys.readouterr().out)
 
 
 def test_a_config_error_ends_with_a_message(tmp_path, monkeypatch, capsys):

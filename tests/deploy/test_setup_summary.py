@@ -21,7 +21,7 @@ BASE = dict(
     mcp_json="C:\\Users\\me\\.kiro\\settings\\mcp.json",
     mcp_status="written",
 )
-REINDEX = 'docker run --rm -v "D:/GitHub:/projects:ro" -v rag-mcp-data:/app/data rag-mcp:latest python indexer.py'
+REINDEX = 'docker run --rm -v "D:/GitHub:/projects:ro" -v rag-mcp-data:/app/data rag-mcp:latest rag-mcp index'
 
 
 def _lines(**overrides):
@@ -58,7 +58,7 @@ def test_r7_1_the_config_is_the_in_volume_path_never_a_checkout_path():
 def test_r7_2_r7_3_r7_6_a_non_default_image_targets_its_own_volume():
     lines = _lines(image="my-rag:latest", data_volume="my-rag-data", projects_root="E:\\src")
     reindex = _item(lines, "Reindex")
-    assert reindex == 'docker run --rm -v "E:/src:/projects:ro" -v my-rag-data:/app/data my-rag:latest python indexer.py'
+    assert reindex == 'docker run --rm -v "E:/src:/projects:ro" -v my-rag-data:/app/data my-rag:latest rag-mcp index'
     assert "rag-mcp-data" not in "\n".join(lines) and "rag-mcp:latest" not in "\n".join(lines)
 
 
@@ -81,11 +81,11 @@ def test_r7_5_the_templates_line_says_editing_them_has_no_effect():
 @pytest.mark.parametrize(
     "failed, mcp_status, expected",
     [
-        (["indexing"], "written", ["indexing (python indexer.py exited with an error)"]),
+        (["indexing"], "written", ["indexing (rag-mcp index exited with an error)"]),
         (["discovery", "discovery"], "written", ["project discovery (python scripts/setup_discover.py exited with an error)"]),
         (["discovery", "indexing"], "failed", [
             "project discovery (python scripts/setup_discover.py exited with an error)",
-            "indexing (python indexer.py exited with an error)",
+            "indexing (rag-mcp index exited with an error)",
             "mcp.json update (python scripts/setup_mcp_config.py exited with an error)",
         ]),
     ],

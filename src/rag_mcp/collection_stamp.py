@@ -231,9 +231,11 @@ def _describe_failure(exc: BaseException) -> str:
 
 
 def format_reset_command(project_name: str) -> str:
-    """The reset reindex command for one project (R2.1, R2.2, R4.4, R8.8).
-    The only place this command is rendered."""
-    return f"rag-mcp index --reset --project {project_name}"
+    """The reset reindex command for one project (R2.1, R2.2, R4.4, R8.8), in
+    the form of this installation (rag_mcp.commands)."""
+    from rag_mcp.commands import index_command
+
+    return index_command("--reset", "--project", project_name)
 
 
 def format_rebuild_hint(project_name: str) -> str:
@@ -317,6 +319,8 @@ def format_query_instruction_warning(collection: str, stamped: str, configured: 
 
 def format_unstamped_warning(collection: str, project_name: str, writing: bool) -> str:
     """The one warning per unstamped collection per process (R4.2)."""
+    from rag_mcp.commands import index_command
+
     head = (
         f"Collection '{collection}' has no embedding stamp, so the model that produced its "
         f"vectors is not recorded."
@@ -325,7 +329,7 @@ def format_unstamped_warning(collection: str, project_name: str, writing: bool) 
         return f"{head} This index run records it now."
     return (
         f"{head} An index run of project '{project_name}' records it: "
-        f"rag-mcp index --project {project_name}"
+        f"{index_command('--project', project_name)}"
     )
 
 

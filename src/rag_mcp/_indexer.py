@@ -29,6 +29,8 @@ from pathlib import Path
 
 from rich.markup import escape
 
+from rag_mcp.commands import index_command
+
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Index project documents for RAG")
@@ -47,11 +49,6 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--description", type=str, default="", help="Description for the new source entry (for --add-pattern)")
     parser.add_argument("--list-projects", action="store_true", help="List indexed projects and their statistics (same output as the list_projects MCP tool)")
     return parser
-
-
-def index_command(repo_root: Path | None) -> str:
-    """How the reader runs this indexer: python indexer.py in a checkout, else rag-mcp index."""
-    return "python indexer.py" if repo_root is not None else "rag-mcp index"
 
 
 def _removed_warning(name: str) -> str:
@@ -90,10 +87,11 @@ def main(repo_root: Path | None = None) -> None:
     """Run the indexer. ``repo_root``: see the module docstring."""
     from rich.console import Console
 
-    from rag_mcp import observability
+    from rag_mcp import commands, observability
     from rag_mcp.config_loader import ConfigLoader
     from rag_mcp.paths import apply_storage_path, resolve_entry_config_path, storage_override_note
 
+    commands.set_entry(repo_root)
     # Arguments first, so --help works without a config.
     args = _parser().parse_args()
     # No colour codes when the output goes to a file or a pipe.
@@ -292,7 +290,7 @@ def _handle_add_project(args, config, loader, console, *, repo_root: Path | None
         removed.removed = False
         loader.save(config)
         console.print(f"[green]Project '{args.name}' re-activated (was marked as removed). Its sources are kept.[/green]")
-        console.print(f"Run [cyan]{index_command(repo_root)} --project {args.name}[/cyan] to index it.")
+        console.print(f"Run [cyan]{escape(index_command('--project', args.name))}[/cyan] to index it.")
         return
 
     console.print(f"[bold green]Auto-detecting project structure[/bold green]")
@@ -328,7 +326,7 @@ def _handle_add_project(args, config, loader, console, *, repo_root: Path | None
     loader.save(config)
 
     console.print(f"\n[green]Project '{args.name}' added to config.yaml[/green]")
-    console.print(f"Run [cyan]{index_command(repo_root)} --project {args.name}[/cyan] to index it.")
+    console.print(f"Run [cyan]{escape(index_command('--project', args.name))}[/cyan] to index it.")
 
 
 def _handle_add_folder(args, config, loader, console) -> None:
@@ -389,7 +387,7 @@ def _handle_add_folder(args, config, loader, console) -> None:
     store.connect()
     collection = store.get_collection(args.project)
     if collection is None:
-        console.print(f"[red]Error: Project '{args.project}' has no index. Run the indexer for it first.[/red]")
+        console.print(f"[red]Error: Project '{args.project}' has no index. Run `{escape(index_command('--project', args.project))}` first.[/red]")
         sys.exit(1)
     _ensure_writable_or_exit(store, collection, console)
 
@@ -503,7 +501,7 @@ def _handle_add_pattern(args, config, loader, console) -> None:
     store.connect()
     collection = store.get_collection(args.project)
     if collection is None:
-        console.print(f"[red]Error: Project '{args.project}' has no index. Run the indexer for it first.[/red]")
+        console.print(f"[red]Error: Project '{args.project}' has no index. Run `{escape(index_command('--project', args.project))}` first.[/red]")
         sys.exit(1)
     _ensure_writable_or_exit(store, collection, console)
 

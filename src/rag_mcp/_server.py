@@ -141,9 +141,11 @@ class Server:
         try:
             collections, hidden = split_accessible(self.config, self.store.list_collections())
             if not collections:
+                from rag_mcp.commands import index_command
+
                 _log(
                     "[startup] WARNING: No projects indexed yet. "
-                    "Run 'python indexer.py' to index your projects before searching."
+                    f"Run `{index_command()}` to index your projects before searching."
                 )
             else:
                 total_chunks = sum(
@@ -292,6 +294,9 @@ def build_server(argv: list[str], repo_root: Path | None = None, *, load_model: 
     tools. With --reindex, start the background model load and re-index;
     otherwise load the model now (``load_model=False`` skips it, for
     --list-tools). Exits with a ``[fatal]`` line on a startup error."""
+    from rag_mcp import commands
+
+    commands.set_entry(repo_root)
     _suppress_fastmcp_lifespan_warning()
 
     from mcp.server.fastmcp import FastMCP

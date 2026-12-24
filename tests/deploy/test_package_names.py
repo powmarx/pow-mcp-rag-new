@@ -39,7 +39,8 @@ def test_uvx_runs_the_rag_mcp_command_from_the_pow_rag_mcp_package(tmp_path, scr
 def test_stable_points_at_the_rag_mcp_exe(tmp_path, script):
     (entry,) = _mcp_json(tmp_path, script, "--stable").values()
     assert Path(entry["command"]).stem == "rag-mcp"
-    assert entry["args"][:2] == ["serve", "--no-reindex"]
+    assert entry["args"] == ["serve"]
+    assert entry["env"]["RAG_INDEX_COMMAND"] == f"{entry['command']} index"
 
 
 def test_remote_setup_writes_the_rag_mcp_key(tmp_path):

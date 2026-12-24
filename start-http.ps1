@@ -89,8 +89,9 @@ docker run -d --name $Name `
     -v "${DataVolume}:/app/data" `
     -e "MCP_HTTP_PORT=8000" `
     -e "MCP_HTTP_PATH=$HttpPath" `
+    -e "RAG_INDEX_COMMAND=docker run --rm -v `"${SRC}:/projects:ro`" -v ${DataVolume}:/app/data $Image rag-mcp index" `
     --restart unless-stopped `
-    $Image python server.py --http --no-reindex
+    $Image rag-mcp serve --http
 
 if ($LASTEXITCODE -ne 0) {
     Write-Error "[error] docker run failed (exit $LASTEXITCODE)"

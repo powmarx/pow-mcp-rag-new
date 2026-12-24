@@ -45,7 +45,8 @@ Options:
     --skip-kiro             Don't write the Kiro config at all
     --vscode-dir DIR       Write <DIR>/.vscode/mcp.json (omit to skip VS Code config —
                            there's no repo root to default to on a remote machine)
-    --no-reindex-flag      Omit the "--no-reindex" server arg (default: included)
+    --no-reindex-flag      Accepted for older scripts. The entry has no --no-reindex arg,
+                       because the server does not re-index at startup.
     --no-hf-offline        Omit HF_HUB_OFFLINE=1 from the entry's env (needed if the
                            embedding/reranker models aren't cached locally yet)
 """
@@ -120,12 +121,11 @@ def _stable_exe_path(command: str) -> str:
 def build_entry(args: argparse.Namespace) -> tuple[dict, dict]:
     """Build the (kiro_entry, vscode_entry) dicts for the requested mode."""
     server_args = ["serve"]
-    if not args.no_reindex_flag:
-        server_args.append("--no-reindex")
 
     if args.stable:
         command = _stable_exe_path(args.command)
         run_args = server_args
+        index_command = f"{command} index"
         print(
             "  [mode] --stable: pointing mcp.json at the persistent 'uv tool install' exe.\n"
             "         Make sure it's installed/up to date:\n"
@@ -134,9 +134,12 @@ def build_entry(args: argparse.Namespace) -> tuple[dict, dict]:
     else:
         command = "uvx"
         run_args = ["--extra-index-url", args.index_url, "--from", args.package, args.command] + server_args
+        index_command = f"uvx --extra-index-url {args.index_url} --from {args.package} {args.command} index"
         print("  [mode] uvx --from: re-resolves dependencies on every launch (see --stable for an alternative).")
 
     env = {} if args.no_hf_offline else dict(DEFAULT_MCP_ENV)
+    # How the server messages show the indexer command (rag_mcp/commands.py).
+    env["RAG_INDEX_COMMAND"] = index_command
 
     kiro_entry = {
         "command": command,
@@ -167,7 +170,7 @@ def main() -> None:
     parser.add_argument("--kiro-path", default=None, help="Explicit mcp.json path (default: ~/.kiro/settings/mcp.json)")
     parser.add_argument("--skip-kiro", action="store_true", help="Don't write the Kiro config")
     parser.add_argument("--vscode-dir", default=None, help="Write <DIR>/.vscode/mcp.json (omitted by default — no repo root to infer)")
-    parser.add_argument("--no-reindex-flag", action="store_true", help="Omit the --no-reindex server arg (default: included)")
+    parser.add_argument("--no-reindex-flag", action="store_true", help="Accepted for older scripts. It changes nothing: the entry has no --no-reindex arg.")
     parser.add_argument("--no-hf-offline", action="store_true", help="Omit HF_HUB_OFFLINE=1 from the entry's env (needed if the embedding/reranker models aren't cached locally yet)")
     args = parser.parse_args()
 
