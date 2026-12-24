@@ -54,6 +54,12 @@ Changes since 1.2.1 (2026-08-13).
   dimension and query instruction) in its metadata, under `rag:` keys. New collections get this
   stamp when they are created. A collection indexed by an older version gets it on its next
   index run, when its stored vectors have the dimension of the configured model.
+- `--reindex` for `rag-mcp serve` and `python server.py`: re-index the changed files of every
+  project in the background after startup.
+- `RAG_INDEX_COMMAND`: the start of the indexer command that messages show, for example
+  `uvx --from pow-rag-mcp rag-mcp index`. The setup scripts write it into the MCP client entry.
+- `clear_project_index` also deletes the index of a removed project, and an index whose project is
+  no longer in `config.yaml`.
 
 ### Changed
 
@@ -117,8 +123,8 @@ Changes since 1.2.1 (2026-08-13).
   project, and each line is cut to 500 characters.
 - Indexing stops for a project whose collection was built with another embedding model or
   another vector dimension, before anything is deleted or written. The error names the
-  collection, both values and the command that rebuilds it,
-  `rag-mcp index --reset --project NAME`. `rag-mcp index` continues with the other projects and
+  collection, both values and the command that rebuilds it (`--reset --project NAME`, in the
+  form of the installation). `rag-mcp index` continues with the other projects and
   exits with status 1. The MCP indexing tools (`add_project`, `add_file`, `add_folder`,
   `add_pattern`, `index_log_file`) return the error, and the server's background reindex
   continues with the next project.
@@ -132,6 +138,35 @@ Changes since 1.2.1 (2026-08-13).
 - The offset records of indexed log files use the vector dimension of the configured model.
   They used a fixed 384 when the dimension could not be read, which could fix the wrong
   dimension for an empty collection.
+- Python 3.12 or later is required. The code already needed 3.12, so 1.2.1 is the last version
+  that installs on 3.11.
+- The server no longer re-indexes at startup. Pass `--reindex` to turn it on. `--no-reindex` is
+  still accepted and changes nothing. Each MCP client window starts its own server, and two
+  servers re-indexing the same store at once could write to it at the same time.
+- Removing a project keeps its index. `remove_project` marks the project `removed: true` in
+  `config.yaml` and no longer deletes its chunks. Only active projects (in `config.yaml` and not
+  removed) are searched and listed. `list_projects` and the server startup name the indexes that
+  are kept but not searchable. A tool called with a removed or unconfigured project answers with
+  an error that says how to re-activate the project or delete its index.
+- `add_project` (MCP tool and `--add-project`) re-activates a removed project and keeps its
+  sources. `--add-project` used to replace the entry with newly detected sources. `add_file` and
+  `add_folder` refuse a removed project, like `add_pattern`. The indexer runs a project named with
+  `--project` even when it is removed, with a warning, and skips removed projects otherwise.
+- `RAG_DATA_PATH` takes precedence over an absolute `storage.path` in `config.yaml`, with a
+  startup line when it replaces a different one. In a repository checkout, a relative
+  `storage.path` is resolved against the repository root.
+- `rag-mcp serve` and `rag-mcp index` run the installed package code in a repository checkout
+  too, with the per-user config. `python server.py` and `python indexer.py` of the checkout run
+  the same code with `config/config.yaml`.
+- Messages that tell you to run the indexer (the reset after a model change, a collection without
+  a stamp, no index yet, a project with no index) show the command of the installation:
+  `rag-mcp index`, `docker run ... rag-mcp:latest rag-mcp index`, or the interpreter and
+  `indexer.py` of a checkout. They used to say `rag-mcp index` or `python indexer.py` in every
+  installation.
+- The Docker image installs the project and runs `rag-mcp serve`. The compose services run
+  `rag-mcp index`, `rag-mcp serve` and `rag-mcp serve --http`. The `mcp.json` entries that the
+  setup scripts write have no `--no-reindex` and set `RAG_INDEX_COMMAND`.
+- `rag-mcp index --help` works without a config file.
 
 ### Fixed
 
@@ -154,9 +189,6 @@ Changes since 1.2.1 (2026-08-13).
   container reads `/app/data/config.yaml` in the data volume. The summary now names the volume
   and says that the repository files only seed a new volume. It also says "Docker setup
   incomplete" and names each step that failed, instead of "Docker setup complete!".
-- The Docker image starts the server with `--no-reindex`, like `docker-compose.yml` and the
-  `mcp.json` that `setup-docker` writes. A plain `docker run` of the image no longer reindexes
-  every project on each start.
 - `find_function` and `search_code` no longer repeat an error text (unknown project, empty query)
   inside their answer. They return it once, as an error.
 - `search_code` and `find_function` no longer drop half of the answer when a result chunk
@@ -174,6 +206,17 @@ Changes since 1.2.1 (2026-08-13).
   next file.
 - `docker-compose.yml`: an invalid volume name in the `server` service made every
   `docker compose` command fail.
+- `python indexer.py` run from another folder resolved a relative `storage.path` against that
+  folder and created a second index there.
+- The server and `rag-mcp index` wrote the resolved, absolute `storage.path` back to
+  `config.yaml` every time they saved it. They now write the value that was read.
+- `python indexer.py --add-folder` and `--add-pattern` did not write the `Section:` breadcrumbs.
+- With `--reindex`, a failed model load left tool calls waiting forever. They now get the error.
+- When `remove_project` could not save `config.yaml`, the running server kept the project marked
+  as removed.
+- `scripts/diagnose_chromadb.py` told repository checkouts to reset with `rag-mcp index`, which
+  reads the per-user config.
+- `DOCKER_GUIDE.md` listed a `--lock-timeout` server flag that does not exist.
 
 ### Upgrade notes
 
@@ -207,3 +250,13 @@ Changes since 1.2.1 (2026-08-13).
   warning for it. When the configured model produces vectors of another size, for example an old
   384-dimension index with `BAAI/bge-m3`, indexing stops for that project and prints the reset
   command. Run it to rebuild the collection.
+- **Startup re-index.** The server no longer re-indexes at startup. If you relied on it, add
+  `--reindex` to the server arguments in `mcp.json`, or run the indexer after your files change.
+- **Removed projects.** `remove_project` no longer frees disk space. Call `clear_project_index`
+  to delete the index. An index whose project is not in `config.yaml` is no longer searched: add
+  the project again or delete the index with `clear_project_index`.
+- **MCP entries.** Entries written before this version keep working: `--no-reindex` is accepted,
+  and the image keeps `server.py` and `indexer.py`. Run the setup again so that the messages show
+  your image, volume and projects folder.
+- **Absolute `storage.path`.** Older versions wrote the resolved path into `config.yaml`. It stays
+  as written. Change it back to `./data` by hand if you want the default location.
