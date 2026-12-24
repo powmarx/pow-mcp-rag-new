@@ -98,7 +98,7 @@ If you installed with `pip install pow-rag-mcp` or `uv tool install pow-rag-mcp`
   "mcpServers": {
     "rag-mcp": {
       "command": "rag-mcp",
-      "args": ["serve", "--no-reindex"],
+      "args": ["serve"],
       "env": {
         "HF_HUB_OFFLINE": "1"
       },
@@ -121,9 +121,10 @@ If you'd rather not install anything persistently, point `command` at `uvx` inst
   "mcpServers": {
     "rag-mcp": {
       "command": "uvx",
-      "args": ["--from", "pow-rag-mcp", "rag-mcp", "serve", "--no-reindex"],
+      "args": ["--from", "pow-rag-mcp", "rag-mcp", "serve"],
       "env": {
-        "HF_HUB_OFFLINE": "1"
+        "HF_HUB_OFFLINE": "1",
+        "RAG_INDEX_COMMAND": "uvx --from pow-rag-mcp rag-mcp index"
       },
       "disabled": false,
       "autoApprove": [
@@ -257,7 +258,7 @@ python remote_mcp_setup.py --index-url <INDEX_URL> --stable
 Since there's no repo root to default to, `.vscode/mcp.json` is only written if you pass
 `--vscode-dir <path>` explicitly. Kiro's `~/.kiro/settings/mcp.json` is written by default
 (use `--skip-kiro` to opt out). Run `python remote_mcp_setup.py --help` for the full option list
-(custom server name, custom mcp.json path, omitting `--no-reindex`, etc.).
+(custom server name, custom mcp.json path, etc.).
 
 The script merges into any existing `mcp.json`/`.vscode/mcp.json` without touching other
 configured servers, and backs up + recreates the file if it finds malformed JSON.
@@ -354,7 +355,7 @@ Windows note above). Shown here for reference / manual setup.
   "mcpServers": {
     "rag-mcp": {
       "command": "C:/Users/you/.local/bin/rag-mcp.exe",
-      "args": ["serve", "--no-reindex"],
+      "args": ["serve"],
       "env": {
         "HF_HUB_OFFLINE": "1"
       },
@@ -391,10 +392,11 @@ Install/update the exe with: `uv tool install --extra-index-url <index_url> --fo
       "args": [
         "--extra-index-url", "http://localhost:8080/simple/",
         "--from", "pow-rag-mcp",
-        "rag-mcp", "serve", "--no-reindex"
+        "rag-mcp", "serve"
       ],
       "env": {
-        "HF_HUB_OFFLINE": "1"
+        "HF_HUB_OFFLINE": "1",
+        "RAG_INDEX_COMMAND": "uvx --extra-index-url http://localhost:8080/simple/ --from pow-rag-mcp rag-mcp index"
       },
       "disabled": false,
       "autoApprove": [
@@ -416,7 +418,7 @@ Install/update the exe with: `uv tool install --extra-index-url <index_url> --fo
     "rag-mcp": {
       "type": "stdio",
       "command": "C:/Users/you/.local/bin/rag-mcp.exe",
-      "args": ["serve", "--no-reindex"],
+      "args": ["serve"],
       "env": {
         "HF_HUB_OFFLINE": "1"
       }
@@ -432,7 +434,7 @@ Or with a plain `pip install`ed console script (no `uvx`):
   "mcpServers": {
     "rag-mcp": {
       "command": "rag-mcp",
-      "args": ["serve", "--no-reindex"],
+      "args": ["serve"],
       "env": {
         "HF_HUB_OFFLINE": "1"
       },

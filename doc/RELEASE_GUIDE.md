@@ -91,13 +91,13 @@ will fail with a "not found in the package registry" resolution error).
 Force a fresh resolve/download, ignoring the cache:
 
 ```powershell
-uvx --refresh --from pow-rag-mcp rag-mcp serve --no-reindex
+uvx --refresh --from pow-rag-mcp rag-mcp serve
 ```
 
 Or scope the refresh to just this package instead of everything cached:
 
 ```powershell
-uvx --refresh-package pow-rag-mcp --from pow-rag-mcp rag-mcp serve --no-reindex
+uvx --refresh-package pow-rag-mcp --from pow-rag-mcp rag-mcp serve
 ```
 
 To confirm a specific version is what actually gets resolved (useful right

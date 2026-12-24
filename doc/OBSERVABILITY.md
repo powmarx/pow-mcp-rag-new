@@ -190,7 +190,8 @@ implementation around it, carries `degraded: true`.
 | `reason` | string | `dimension_mismatch` (the collection was indexed with a model of another vector size), `collection_removed` (deleted while the query ran) or `other`. At stage `stamp`: `model_id_mismatch` (the stamp names another model id), `dimension_mismatch` (same model id, another dimension) or `stored_dim_unreadable` (an unstamped collection whose stored vectors have a dimension outside 1 to 8192). |
 
 `message` carries a readable explanation. For `dimension_mismatch` it names both vector sizes and
-the command that rebuilds the collection:
+the command that rebuilds the collection, in the form of the installation (see `RAG_INDEX_COMMAND`
+in [CLI_REFERENCE.md](CLI_REFERENCE.md)):
 
 ```json
 {"ts":"2026-12-21T12:29:14.831Z","level":"WARNING","event":"search_degraded","pid":64276,"message":"search_docs: collection_query failed on rag_legacy: the collection stores 384-dimension vectors but the configured embedding model produces 1024-dimension vectors. Re-index it with `rag-mcp index --reset --project legacy`","tool":"search_docs","stage":"collection_query","collection":"rag_legacy","error_type":"InvalidArgumentError","error":"InvalidArgumentError: Collection expecting embedding with dimension of 384, got 1024","reason":"dimension_mismatch"}

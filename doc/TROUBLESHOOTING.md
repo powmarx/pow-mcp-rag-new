@@ -58,7 +58,7 @@ Then reconnect the MCP server in Kiro (or restart Kiro).
 **Verification:** Confirm the server starts correctly (no source mount needed for this check):
 
 ```bash
-docker run -i --rm -v rag-mcp-data:/app/data rag-mcp:latest python server.py --list-tools
+docker run -i --rm -v rag-mcp-data:/app/data rag-mcp:latest rag-mcp serve --list-tools
 ```
 
 If it prints the tool list and exits cleanly, the server is healthy.
@@ -78,7 +78,7 @@ collection is corrupted, then reset it:
 
 ```bash
 docker run --rm -v "$SRC:/projects:ro" -v rag-mcp-data:/app/data \
-  rag-mcp:latest python indexer.py --reset --project <NAME>
+  rag-mcp:latest rag-mcp index --reset --project <NAME>
 ```
 
 ## `exec /usr/local/bin/entrypoint.sh: no such file or directory`
@@ -159,7 +159,7 @@ dependencies.
 the very next try with no other change:
 
 ```powershell
-uvx --extra-index-url http://localhost:8080/simple/ --from pow-rag-mcp rag-mcp serve --no-reindex
+uvx --extra-index-url http://localhost:8080/simple/ --from pow-rag-mcp rag-mcp serve
 ```
 
 If it fails repeatedly (3+ consecutive attempts), add a real-time protection exclusion for

@@ -32,14 +32,15 @@ The names below are the defaults from `docker/defaults.env`. The summary printed
 3. Edit `embedding.model` in the volume's config:
    `docker run --rm -it -v rag-mcp-data:/app/data alpine vi /app/data/config.yaml`
 4. Reset reindex every project:
-   `docker run --rm -v "<projects folder>:/projects:ro" -v rag-mcp-data:/app/data rag-mcp:latest python indexer.py --reset`
+   `docker run --rm -v "<projects folder>:/projects:ro" -v rag-mcp-data:/app/data rag-mcp:latest rag-mcp index --reset`
 5. Restart the MCP client (for Kiro, restart Kiro), so the server loads the new model.
 
-## Steps: pip, uvx or `uv tool install`
+## Steps: pip, `uv tool install` or uvx
 
 1. Find the config file: `rag-mcp config`
 2. Edit `embedding.model` in that file.
-3. Reset reindex every project: `rag-mcp index --reset`. The first run downloads the model.
+3. Reset reindex every project: `rag-mcp index --reset` (with uvx:
+   `uvx --from pow-rag-mcp rag-mcp index --reset`). The first run downloads the model.
 4. Restart the MCP client.
 
 ## Steps: repository checkout
@@ -54,10 +55,12 @@ prefix comes from the prompt table for the model id.
 ## Messages and what to run
 
 `<collection>` is the collection the message names, and `<project>` is its name without the
-`rag_` prefix. "Reset the project" means `rag-mcp index --reset --project <project>` (pip, uvx,
-`uv tool install`), `python indexer.py --reset --project <project>` (repository checkout), or
-`docker run --rm -v "<projects folder>:/projects:ro" -v rag-mcp-data:/app/data rag-mcp:latest python indexer.py --reset --project <project>`
-(Docker). The messages print the first form.
+`rag_` prefix. "Reset the project" means `rag-mcp index --reset --project <project>` (pip,
+`uv tool install`), `uvx --from pow-rag-mcp rag-mcp index --reset --project <project>` (uvx),
+`python indexer.py --reset --project <project>` (repository checkout), or
+`docker run --rm -v "<projects folder>:/projects:ro" -v rag-mcp-data:/app/data rag-mcp:latest rag-mcp index --reset --project <project>`
+(Docker). Each message prints the form of the installation that shows it, with the names the
+setup scripts wrote into `RAG_INDEX_COMMAND`.
 
 | Message starts with | Where | What to run |
 |---|---|---|

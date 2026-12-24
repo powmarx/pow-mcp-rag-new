@@ -78,7 +78,7 @@ docker build -t rag-mcp:latest .
 
 # Index your projects (set SRC to your repos folder)
 $SRC = "C:/Users/you/GIT"   # PowerShell
-docker run --rm -v "${SRC}:/projects:ro" -v rag-mcp-data:/app/data rag-mcp:latest python indexer.py
+docker run --rm -v "${SRC}:/projects:ro" -v rag-mcp-data:/app/data rag-mcp:latest rag-mcp index
 ```
 
 Then add to `~/.kiro/settings/mcp.json`:
@@ -92,8 +92,9 @@ Then add to `~/.kiro/settings/mcp.json`:
         "run", "-i", "--rm",
         "-v", "C:/Users/you/GIT:/projects:ro",
         "-v", "rag-mcp-data:/app/data",
+        "-e", "RAG_INDEX_COMMAND=docker run --rm -v \"C:/Users/you/GIT:/projects:ro\" -v rag-mcp-data:/app/data rag-mcp:latest rag-mcp index",
         "rag-mcp:latest",
-        "python", "server.py", "--no-reindex"
+        "rag-mcp", "serve"
       ],
       "disabled": false,
       "autoApprove": [

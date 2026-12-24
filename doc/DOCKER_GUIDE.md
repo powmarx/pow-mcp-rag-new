@@ -22,13 +22,13 @@ Set `SRC` to the host folder that holds your repos:
 ```powershell
 # PowerShell
 $SRC = "C:/Users/you/GIT"
-docker run --rm -v "${SRC}:/projects:ro" -v rag-mcp-data:/app/data rag-mcp:latest python indexer.py
+docker run --rm -v "${SRC}:/projects:ro" -v rag-mcp-data:/app/data rag-mcp:latest rag-mcp index
 ```
 
 ```bash
 # bash
 SRC=/host/git
-docker run --rm -v "$SRC:/projects:ro" -v rag-mcp-data:/app/data rag-mcp:latest python indexer.py
+docker run --rm -v "$SRC:/projects:ro" -v rag-mcp-data:/app/data rag-mcp:latest rag-mcp index
 ```
 
 ### 3. Configure Kiro MCP
@@ -44,8 +44,9 @@ Add the following to `~/.kiro/settings/mcp.json` (replace the path with your act
         "run", "-i", "--rm",
         "-v", "C:/Users/you/GIT:/projects:ro",
         "-v", "rag-mcp-data:/app/data",
+        "-e", "RAG_INDEX_COMMAND=docker run --rm -v \"C:/Users/you/GIT:/projects:ro\" -v rag-mcp-data:/app/data rag-mcp:latest rag-mcp index",
         "rag-mcp:latest",
-        "python", "server.py", "--no-reindex"
+        "rag-mcp", "serve"
       ],
       "disabled": false,
       "autoApprove": [
@@ -66,10 +67,10 @@ Restart Kiro — the RAG is ready.
 > To use a custom name, run `setup-docker.bat --server-name my-rag` or pass `--server-name` to
 > `scripts/setup_mcp_config.py` directly.
 
-> **Why `--no-reindex`?** The server no longer re-indexes at startup, so the flag changes nothing.
-> The generated entry keeps it so that it also works with images built before this change.
-> The ChromaDB index lives in the shared `rag-mcp-data` volume, and indexing is an explicit,
-> separate step — see [Managing the Index](#managing-the-index).
+> **Re-indexing:** The server does not re-index at startup. The ChromaDB index lives in the
+> shared `rag-mcp-data` volume, and indexing is an explicit, separate step — see
+> [Managing the Index](#managing-the-index). The entry passes `RAG_INDEX_COMMAND`, so the server
+> messages show the indexer command with this image, volume and projects folder.
 
 ### What gets indexed
 
@@ -297,31 +298,31 @@ docker build -t rag-mcp:latest .
 ```bash
 # Index all configured projects (incremental — only changed files)
 docker run --rm -v "$SRC:/projects:ro" -v rag-mcp-data:/app/data \
-  rag-mcp:latest python indexer.py
+  rag-mcp:latest rag-mcp index
 
 # Index one project (confirm the exact name first — see note above)
 docker run --rm -v "$SRC:/projects:ro" -v rag-mcp-data:/app/data \
-  rag-mcp:latest python indexer.py --project <NAME>
+  rag-mcp:latest rag-mcp index --project <NAME>
 
 # Reset (clear + full re-index) — all projects
 docker run --rm -v "$SRC:/projects:ro" -v rag-mcp-data:/app/data \
-  rag-mcp:latest python indexer.py --reset
+  rag-mcp:latest rag-mcp index --reset
 
 # Reset one project
 docker run --rm -v "$SRC:/projects:ro" -v rag-mcp-data:/app/data \
-  rag-mcp:latest python indexer.py --reset --project <NAME>
+  rag-mcp:latest rag-mcp index --reset --project <NAME>
 
 # Prune chunks for files deleted from disk
 docker run --rm -v "$SRC:/projects:ro" -v rag-mcp-data:/app/data \
-  rag-mcp:latest python indexer.py --prune
+  rag-mcp:latest rag-mcp index --prune
 
 # Estimate index size (dry run — no writes)
 docker run --rm -v "$SRC:/projects:ro" -v rag-mcp-data:/app/data \
-  rag-mcp:latest python indexer.py --estimate
+  rag-mcp:latest rag-mcp index --estimate
 
 # Add a new project
 docker run --rm -v "$SRC:/projects:ro" -v rag-mcp-data:/app/data \
-  rag-mcp:latest python indexer.py --add-project --name "<NAME>" --path "/projects/<repo>"
+  rag-mcp:latest rag-mcp index --add-project --name "<NAME>" --path "/projects/<repo>"
 ```
 
 ### Server
@@ -329,13 +330,13 @@ docker run --rm -v "$SRC:/projects:ro" -v rag-mcp-data:/app/data \
 ```bash
 # List available MCP tools and exit (useful for health-checking; no source mount needed)
 docker run -i --rm -v rag-mcp-data:/app/data \
-  rag-mcp:latest python server.py --list-tools
+  rag-mcp:latest rag-mcp serve --list-tools
 
 # Run server manually over stdio (normally launched by the MCP client)
 docker run -i --rm \
   -v "$SRC:/projects:ro" \
   -v rag-mcp-data:/app/data \
-  rag-mcp:latest python server.py --no-reindex
+  rag-mcp:latest rag-mcp serve
 
 # Run server over HTTP — for container-to-container clients (e.g. Odysseus)
 # Use start-http.ps1 (recommended) for automatic port conflict handling:
@@ -347,7 +348,7 @@ docker run -d --name rag-mcp-http \
   -p 8000:8000 \
   -e MCP_HTTP_PORT=8000 \
   --restart unless-stopped \
-  rag-mcp:latest python server.py --http --no-reindex
+  rag-mcp:latest rag-mcp serve --http
 # Connects at: http://localhost:8000/mcp  (host)
 # Or via compose: docker compose up -d server-http
 ```
@@ -359,7 +360,6 @@ docker run -d --name rag-mcp-http \
 | `--no-reindex` | Accepted for older configs and changes nothing: the server does not re-index at startup. Use explicit indexer runs to refresh the index. |
 | `--http` | Run Streamable HTTP transport instead of stdio (for Odysseus and other HTTP MCP clients) |
 | `--port N` | Port for `--http` mode (default: 8000). Auto-increments to next free port if busy. |
-| `--lock-timeout N` | Max wait time (seconds) for embedding lock during reindex (default: 30) |
 | `--list-tools` | Print available tools and exit |
 
 `MCP_HTTP_PORT` env var overrides `--port` and disables auto-fallback (use this in Docker where
@@ -372,7 +372,7 @@ server at a custom path such as `/rag-mcp`:
 
 ```powershell
 # docker run with custom path
-docker run -d ... -e MCP_HTTP_PORT=8000 -e MCP_HTTP_PATH=/rag-mcp rag-mcp:latest python server.py --http --no-reindex
+docker run -d ... -e MCP_HTTP_PORT=8000 -e MCP_HTTP_PATH=/rag-mcp rag-mcp:latest rag-mcp serve --http
 
 # start-http.ps1 with custom path
 .\start-http.ps1 -HttpPath /rag-mcp -UpdateMcp
@@ -401,7 +401,7 @@ docker volume rm rag-mcp-data
 docker compose run --rm indexer
 
 # One project via compose (override the default command)
-docker compose run --rm indexer python indexer.py --project <NAME>
+docker compose run --rm indexer rag-mcp index --project <NAME>
 ```
 
 ### Auto-detection signals (used by `--add-project`)

@@ -41,6 +41,7 @@ rag-mcp serve --list-tools     # print the tool list and exit (health check)
 |---|---|
 | `RAG_CONFIG_PATH` | Explicit path to `config.yaml`. Overrides the default XDG location (see [`config`](#config)). Also used by Docker to point at the config seeded into the data volume. |
 | `RAG_DATA_PATH` | ChromaDB storage directory. Takes precedence over `storage.path` in `config.yaml` and over the default XDG data location. The Docker image sets it to `/app/data`. |
+| `RAG_INDEX_COMMAND` | The start of the indexer command that messages show (the reset after a model change, no index yet), e.g. `uvx --from pow-rag-mcp rag-mcp index`. The setup scripts write it into the MCP client entry. Without it, messages show `rag-mcp index`, the `docker run` form inside the image, or the interpreter and `indexer.py` of a checkout. |
 | `RAG_OBSERVABILITY_LOG_PATH` | Explicit path of the JSONL event log (tool calls, embedding failures, log-epoch backfills). Default: `<storage.path>/observability/events.jsonl`, next to the ChromaDB data. Honoured by `serve`, `index` and `get_metrics` alike. See [OBSERVABILITY.md](OBSERVABILITY.md). |
 | `RAG_OBSERVABILITY_STDERR` | Set to `0` (or `false`, `no`, `off`) to stop writing the JSON events and the `[observability] WARNING` lines to stderr. The event file and `get_metrics` are not affected. The JSON events never block on a full pipe (they are dropped and counted instead), but other free-text stderr lines are still written directly, so use it when the MCP client never reads the server's stderr. See [OBSERVABILITY.md](OBSERVABILITY.md). |
 | `MCP_HTTP_PORT` | Overrides `--port` for `--http` mode and **disables** auto-fallback to another port — if the port is taken, startup fails immediately instead of silently binding elsewhere. Use this when something else (e.g. a container host port mapping) needs the port to match exactly. |
@@ -92,15 +93,9 @@ rag-mcp index --add-pattern --project NAME --pattern GLOB [--type TYPE] [--descr
 | `--type TYPE` | File type classification for `--add-pattern`: `source`, `header`, `documentation` (default), or `config`. |
 | `--description DESC` | Human-readable description stored alongside the new source entry (for `--add-pattern`). |
 
-> **Repo-checkout-only flags:** `--add-project`, `--add-folder`, `--add-pattern`, and
-> `--convert-pdfs --path` are only available when running from the repo checkout
-> (`python indexer.py ...`) or an editable install. In a real pip/uvx/`uv tool install` package
-> with no `indexer.py` file on disk, the CLI falls back to an inline implementation that
-> supports `--project`, `--reset`, `--prune`, `--estimate`, and `--list-projects` only. To add a project, folder, or
-> pattern from a pure package install, use the equivalent MCP tools instead (`add_project`,
-> `add_folder`, `add_pattern` — see [TOOLS_GUIDE.md](TOOLS_GUIDE.md) / `rag-mcp docs
-> tools`), which work identically regardless of install mode since they go through the running
-> server rather than the CLI.
+> `rag-mcp index` and `python indexer.py` of a repository checkout take the same options. They
+> differ only in the config they read: the checkout's `config/config.yaml`, or the per-user
+> config (see [`config`](#config)). `RAG_CONFIG_PATH` overrides both.
 
 ---
 

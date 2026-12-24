@@ -64,7 +64,7 @@ def test_the_docker_steps_are_ordered_and_each_names_its_command():
 
 
 @pytest.mark.parametrize("section, command", [
-    ("pip, uvx or `uv tool install`", "`rag-mcp index --reset`"),
+    ("pip, `uv tool install` or uvx", "`rag-mcp index --reset`"),
     ("repository checkout", "`python indexer.py --reset`"),
 ])
 def test_the_other_install_modes_reset_reindex(section, command):
