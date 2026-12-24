@@ -31,6 +31,12 @@ Run from the repo root, using the project's `.venv`:
 .venv\Scripts\python.exe -m twine check dist\*
 ```
 
+```bash
+.venv/bin/python -m pip install build twine
+.venv/bin/python -m build
+.venv/bin/python -m twine check dist/*
+```
+
 This produces `dist/pow_rag_mcp-X.Y.Z-py3-none-any.whl` and
 `dist/pow_rag_mcp-X.Y.Z.tar.gz`. `twine check` validates metadata/README
 rendering the same way the CI `check-version` job does.
@@ -43,10 +49,21 @@ python -m venv .release-test-venv
 .release-test-venv\Scripts\rag-mcp.exe config
 ```
 
+```bash
+python3 -m venv .release-test-venv
+.release-test-venv/bin/python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+.release-test-venv/bin/python -m pip install dist/pow_rag_mcp-X.Y.Z-py3-none-any.whl
+.release-test-venv/bin/rag-mcp config
+```
+
 Clean up afterwards:
 
 ```powershell
-Remove-Item -Recurse -Force .release-test-venv, dist, build, src\pow_rag_mcp.egg-info
+Remove-Item -Recurse -Force .release-test-venv, dist, build, src\pow_rag_mcp.egg-info, pow_rag_mcp.egg-info -ErrorAction SilentlyContinue
+```
+
+```bash
+rm -rf .release-test-venv dist build src/pow_rag_mcp.egg-info pow_rag_mcp.egg-info
 ```
 
 ## 3. Git commands to trigger the publish pipeline
@@ -56,7 +73,7 @@ CI publishes only on a pushed tag matching `v*` (see `on.push.tags` in
 matching tag.
 
 ```powershell
-git add pyproject.toml src\rag_mcp\data\server_info.json
+git add pyproject.toml config/server_info.json src/rag_mcp/data/server_info.json CHANGELOG.md
 git commit -m "chore: bump version to X.Y.Z"
 git push origin <branch>
 
@@ -70,11 +87,11 @@ tag points at the commit containing the version bump).
 
 ## 4. What happens after the tag is pushed
 
-The `Release` workflow runs automatically: `test` → `build` → `check-version`
-(tag vs `pyproject.toml` vs latest PyPI version) → `publish-testpypi` →
-`verify-testpypi-install` → `publish-pypi` → `verify-pypi-install`. No further
-manual steps are needed — watch the Actions tab for the run triggered by the
-tag push.
+The `Release` workflow runs automatically: `test` and `test-latest` (the CI suite with the
+`uv.lock` versions and with the newest versions allowed by `pyproject.toml`) → `build` →
+`check-version` (tag vs `pyproject.toml` vs latest PyPI version) → `publish-testpypi` →
+`verify-testpypi-install` → `publish-pypi` → `verify-pypi-install`. No further manual steps are
+needed — watch the Actions tab for the run triggered by the tag push.
 
 To re-run without creating a new tag (e.g. after fixing a CI-only issue),
 use `workflow_dispatch` from the Actions tab instead of pushing a new tag.

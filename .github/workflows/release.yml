@@ -36,6 +36,16 @@ jobs:
       - name: Build sdist and wheel
         run: python -m build
 
+      - name: Check that the wheel installs only rag_mcp
+        run: |
+          python - <<'EOF'
+          import glob, sys, zipfile
+          names = zipfile.ZipFile(glob.glob("dist/*.whl")[0]).namelist()
+          extra = [n for n in names if not n.startswith(("rag_mcp/", "pow_rag_mcp-"))]
+          if extra:
+              sys.exit(f"wheel has files outside rag_mcp: {extra}")
+          EOF
+
       - name: Upload dist artifact
         uses: actions/upload-artifact@v4
         with:

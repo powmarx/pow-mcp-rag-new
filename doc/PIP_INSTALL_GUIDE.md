@@ -172,7 +172,8 @@ setup-pypi.bat
 This:
 1. Creates a small build-only venv (`.venv/`) with `build` + `pypiserver` (not used at runtime)
 2. Syncs `config/*.yaml|json` into `src/rag_mcp/data/` so they're bundled inside the wheel
-3. Builds the wheel (`python -m build --wheel`) into `dist/`
+3. Deletes `build/` and builds the wheel (`python -m build --wheel`) into `dist/`. A `build/`
+   folder left by an earlier build would add its old files to the wheel.
 4. Copies the wheel into `packages/` (the local index's package folder)
 5. Installs the built package via `uv tool install`/`uvx` — resolves the dependency tree once
    and installs a stable exe at `~/.local/bin/rag-mcp.exe`
@@ -269,7 +270,7 @@ configured servers, and backs up + recreates the file if it finds malformed JSON
 
 ```bash
 pip install torch --index-url https://download.pytorch.org/whl/cpu
-pip install dist/pow_rag_mcp-1.0.0-py3-none-any.whl
+pip install dist/pow_rag_mcp-X.Y.Z-py3-none-any.whl
 ```
 
 #### Install from the local PyPI index
@@ -297,8 +298,8 @@ rag-mcp config       # show resolved config and data paths
 ```
 
 > If the bundled template is somehow missing from the installed package, a minimal stub is
-> created instead (matching the current defaults: `BAAI/bge-small-en-v1.5` embedding model,
-> reranker enabled) and a warning is printed to stderr. This should not happen with wheels built
+> created instead (with the default models, `BAAI/bge-m3` and
+> `BAAI/bge-reranker-v2-m3`, and the reranker enabled) and a warning is printed to stderr. This should not happen with wheels built
 > via `setup-pypi.bat` / `scripts/sync_package_data.py`, but is a safety net for manually built
 > packages that skip that step.
 
@@ -457,8 +458,9 @@ Or with a plain `pip install`ed console script (no `uvx`):
 ```bash
 python scripts/sync_package_data.py   # keep src/rag_mcp/data/ in sync with config/
 pip install build
+rm -rf build                          # PowerShell: Remove-Item -Recurse -Force build
 python -m build --wheel --no-isolation
-# Output: dist/pow_rag_mcp-1.0.0-py3-none-any.whl  (~85 KB)
+# Output: dist/pow_rag_mcp-X.Y.Z-py3-none-any.whl  (~200 KB)
 ```
 
 `setup-pypi.bat` runs both steps automatically.

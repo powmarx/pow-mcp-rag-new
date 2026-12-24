@@ -85,6 +85,8 @@ echo [3/7] Syncing config templates into the package ^(src/rag_mcp/data/^)...
 
 echo [4/7] Building wheel...
 if exist "%~dp0dist" del /q "%~dp0dist\*.whl" >nul 2>&1
+REM A build\ folder left by an earlier build adds its old files to the wheel.
+if exist "%~dp0build" rmdir /s /q "%~dp0build"
 "%~dp0.venv\Scripts\python.exe" -m build --wheel "%REPO_PATH%" --outdir "%REPO_PATH%\dist"
 if errorlevel 1 (
     echo ERROR: Wheel build failed.
