@@ -88,23 +88,44 @@ def _stages() -> dict[str, list[str]]:
     return stages
 
 
-def test_the_project_is_installed_as_a_wheel_after_the_models():
-    """An editable install would point at /build, which the runtime stage
-    lacks. Installing after the model download keeps that layer cached when
-    only the code changes."""
-    builder = _stages()["builder"]
-    install = builder.index("RUN uv sync --locked --no-editable --no-cache")
-    models = next(i for i, line in enumerate(builder) if "SentenceTransformer(" in line)
-    copy_src = builder.index("COPY src/ ./src/")
-    deps = builder.index("RUN uv sync --locked --no-install-project --no-cache")
-    assert deps < models < copy_src < install
+def test_the_dependencies_and_models_come_before_the_code():
+    """The deps stage holds the locked dependencies and the models, and has
+    no project code: a code change keeps its layers."""
+    stages = _stages()
+    deps = stages["deps"]
+    sync = deps.index("RUN uv sync --locked --no-install-project --no-cache")
+    models = next(i for i, line in enumerate(deps) if "SentenceTransformer(" in line)
+    assert sync < models
+    assert "python /tmp/prune_hf_cache.py" in deps[models], "the extra weight copy goes in the same layer"
+    assert not any(line.startswith("COPY src/") for line in deps)
+    assert "RUN uv build --wheel --out-dir /wheels --no-cache" in stages["wheel"]
 
 
-def test_the_runtime_runs_the_code_from_the_venv_and_keeps_the_shims():
+def test_the_runtime_copies_the_large_layers_before_the_wheel():
+    """The models, then the dependencies, then the wheel: a code change
+    rebuilds only the wheel layer and the ones after it. An editable install
+    would point at /build, which the runtime stage lacks."""
     runtime = _stages()["runtime"]
-    assert "COPY --from=builder /opt/venv /opt/venv" in runtime
+    models = runtime.index("COPY --from=deps /opt/hf-cache /opt/hf-cache")
+    venv = runtime.index("COPY --from=deps /opt/venv /opt/venv")
+    wheel = next(i for i, line in enumerate(runtime) if "uv pip install --python /opt/venv/bin/python --no-deps" in line)
+    assert models < venv < wheel
+    assert "--mount=from=wheel,source=/wheels,target=/wheels" in runtime[wheel]
     assert not any(line.startswith("COPY src/") for line in runtime), "the code comes from /opt/venv"
     assert "COPY server.py indexer.py ./" in runtime, "mcp.json entries and docs run python server.py / indexer.py"
+
+
+def test_the_models_are_build_arguments_and_name_the_seeded_config():
+    """D1: --build-arg EMBED_MODEL / RERANK_MODEL choose the baked models, and
+    the template that seeds a new volume names them."""
+    stages = _stages()
+    for stage in ("deps", "runtime"):
+        assert "ARG EMBED_MODEL" in stages[stage] and "ARG RERANK_MODEL" in stages[stage], stage
+    runtime = stages["runtime"]
+    assert any(line.startswith("LABEL rag-mcp.embedding-model=") and "rag-mcp.reranker-model=" in line for line in runtime)
+    seed = next(line for line in runtime if line.startswith("RUN sed -i"))
+    assert "config/config.template.yaml" in seed and seed.count("grep -qx") == 2
+    assert not any("EMBED_MODEL=" in line for line in runtime if line.startswith("ENV "))
 
 
 def test_the_build_context_keeps_the_readme():

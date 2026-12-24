@@ -7,7 +7,8 @@ write or bake a model id:
 
 * ``config/config.template.yaml`` and ``src/rag_mcp/data/config.template.yaml``
 * the seed stub of ``src/rag_mcp/paths.py`` (used when no template is found)
-* ``ENV EMBED_MODEL`` and ``ENV RERANK_MODEL`` in each ``Dockerfile`` stage
+* the defaults of ``ARG EMBED_MODEL`` and ``ARG RERANK_MODEL`` before the
+  first ``FROM`` of the ``Dockerfile`` (the models baked into the image)
 
 Usage: python scripts/check_model_defaults.py [--root DIR]
 Exit status 0 when every location agrees, 1 otherwise, with one line per
@@ -28,8 +29,8 @@ sys.path.insert(0, str(_ROOT / "src"))
 
 DECLARED = "src/rag_mcp/model_defaults.py"
 TEMPLATES = ("config/config.template.yaml", "src/rag_mcp/data/config.template.yaml")
-_FROM_RE = re.compile(r"^\s*FROM\s+\S+(?:\s+AS\s+(\S+))?", re.IGNORECASE)
-_ENV_RE = re.compile(r"\b(EMBED_MODEL|RERANK_MODEL)=(\S+)")
+_FROM_RE = re.compile(r"^\s*FROM\s", re.IGNORECASE)
+_ARG_RE = re.compile(r"^\s*ARG\s+(EMBED_MODEL|RERANK_MODEL)=(\S+)", re.IGNORECASE)
 
 
 def _defaults() -> dict[str, str]:
@@ -53,23 +54,17 @@ def locations(root: Path) -> list[tuple[str, str, dict[str, object]]]:
 
     found.append(("src/rag_mcp/paths.py", "the seed stub", _yaml_models(seed_stub_text())))
 
-    stage, values = None, {}
-    stages: list[tuple[str, dict[str, object]]] = []
+    # The ARG defaults before the first FROM: each stage declares the ARG
+    # again without a value, so these are the only defaults.
+    values: dict[str, object] = {}
     for line in (root / "Dockerfile").read_text(encoding="utf-8").splitlines():
-        start = _FROM_RE.match(line)
-        if start:
-            if stage is not None:
-                stages.append((stage, values))
-            stage, values = start.group(1) or f"stage {len(stages) + 1}", {}
-            continue
-        for name, value in _ENV_RE.findall(line):
-            values["embedding" if name == "EMBED_MODEL" else "reranker"] = value.strip("\"'")
-    if stage is not None:
-        stages.append((stage, values))
-    for name, stage_values in stages:
-        found.append(("Dockerfile", f"the {name} stage ENV", {
-            "embedding": stage_values.get("embedding"), "reranker": stage_values.get("reranker"),
-        }))
+        if _FROM_RE.match(line):
+            break
+        match = _ARG_RE.match(line)
+        if match:
+            name, value = match.groups()
+            values["embedding" if name.upper() == "EMBED_MODEL" else "reranker"] = value.strip("\"'")
+    found.append(("Dockerfile", "the default build argument", values))
     return found
 
 

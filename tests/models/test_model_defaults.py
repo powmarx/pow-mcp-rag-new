@@ -30,7 +30,7 @@ from scripts import check_model_defaults
 def test_every_location_names_the_recommended_ids(capsys):
     """Validates Requirements 19.1, 19.3 and 19.9."""
     assert check_model_defaults.main(["--root", str(_REPO)]) == 0, capsys.readouterr().out
-    assert len(check_model_defaults.locations(_REPO)) == 5
+    assert len(check_model_defaults.locations(_REPO)) == 4
 
 
 def _copy(tmp_path: Path) -> Path:
@@ -50,15 +50,24 @@ def test_a_drifted_template_is_reported_with_its_file_and_value(tmp_path):
     ]
 
 
-def test_a_drifted_dockerfile_stage_is_reported(tmp_path):
+def test_a_drifted_dockerfile_build_argument_is_reported(tmp_path):
     root = _copy(tmp_path)
     path = root / "Dockerfile"
     text = path.read_text(encoding="utf-8")
-    old = f"RERANK_MODEL={RECOMMENDED_RERANKER_MODEL}"
-    first = text.index(old)
-    path.write_text(text[:first] + "RERANK_MODEL=other/reranker" + text[first + len(old):], encoding="utf-8")
+    old = f"ARG RERANK_MODEL={RECOMMENDED_RERANKER_MODEL}"
+    assert text.count(old) == 1
+    path.write_text(text.replace(old, "ARG RERANK_MODEL=other/reranker"), encoding="utf-8")
     (problem,) = check_model_defaults.check(root)
-    assert problem.startswith("Dockerfile: the builder stage ENV names reranker model 'other/reranker'")
+    assert problem.startswith("Dockerfile: the default build argument names reranker model 'other/reranker'")
+
+
+def test_a_missing_dockerfile_build_argument_is_reported(tmp_path):
+    root = _copy(tmp_path)
+    path = root / "Dockerfile"
+    text = path.read_text(encoding="utf-8")
+    path.write_text(text.replace(f"ARG EMBED_MODEL={RECOMMENDED_EMBEDDING_MODEL}\n", ""), encoding="utf-8")
+    (problem,) = check_model_defaults.check(root)
+    assert problem.startswith("Dockerfile: the default build argument names embedding model no value")
 
 
 def test_the_seed_stub_matches_the_bundled_template():
