@@ -10,7 +10,11 @@ The lock is ``<config>.lock``, created with ``O_EXCL``. A process waits up to
 ``LOCK_WAIT_SECONDS`` for it. A lock file older than ``LOCK_STALE_SECONDS``
 was left by a process that died while holding it, and is taken over: every
 change made under the lock reads and writes one small file, so it takes far
-less than that.
+less than that. Only the process that holds ``<config>.lock.break`` (also
+``O_EXCL``) takes it over, after it checks the age again, so two processes
+that find the same abandoned lock do not both delete it. A process deletes
+the lock on release only when the file still holds its owner line, which
+carries a random id.
 """
 
 from __future__ import annotations
@@ -59,29 +63,77 @@ def _read_owner(path: Path) -> str:
         return ""
 
 
+def breaker_path(lock: Path) -> Path:
+    return lock.with_name(lock.name + ".break")
+
+
+def _lock_age(path: Path) -> float | None:
+    """Seconds since the lock file was written, None when it is gone.
+    Raises OSError when it cannot be read."""
+    try:
+        return time.time() - os.stat(path).st_mtime
+    except FileNotFoundError:
+        return None
+
+
 def _take_over_stale(path: Path, stale_seconds: float) -> bool:
     """Delete a lock file older than ``stale_seconds``. True when the lock
-    file is gone and the caller may try again at once."""
+    file is gone and the caller may try again at once.
+
+    The first age check runs without protection, and another process may
+    replace the lock right after it. The lock is deleted only by the holder
+    of the breaker file, after a second check: while the old lock exists, no
+    other process can create a new one (O_EXCL), and only the breaker holder
+    deletes it."""
     try:
-        age = time.time() - os.stat(path).st_mtime
-    except FileNotFoundError:
-        return True
+        age = _lock_age(path)
     except OSError:
         return False
+    if age is None:
+        return True
     if age < stale_seconds:
         return False
-    owner = _read_owner(path) or "owner unknown"
-    print(
-        f"[config] Taking over the lock {path}, left {age:.0f} s ago ({owner}).",
-        file=sys.stderr,
-    )
+
+    breaker = breaker_path(path)
     try:
-        os.remove(path)
-    except FileNotFoundError:
-        pass
-    except OSError:
+        fd = os.open(breaker, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
+    except (FileExistsError, PermissionError):
+        # Another process is taking the lock over. A breaker this old was
+        # left by a process that died in the milliseconds it holds it.
+        try:
+            age_of_breaker = _lock_age(breaker)
+            if age_of_breaker is not None and age_of_breaker >= stale_seconds:
+                os.remove(breaker)
+        except OSError:
+            pass
         return False
-    return True
+    os.close(fd)
+    try:
+        try:
+            age = _lock_age(path)
+        except OSError:
+            return False
+        if age is None:
+            return True
+        if age < stale_seconds:
+            return False
+        owner = _read_owner(path) or "owner unknown"
+        print(
+            f"[config] Taking over the lock {path}, left {age:.0f} s ago ({owner}).",
+            file=sys.stderr,
+        )
+        try:
+            os.remove(path)
+        except FileNotFoundError:
+            pass
+        except OSError:
+            return False
+        return True
+    finally:
+        try:
+            os.remove(breaker)
+        except OSError:
+            pass
 
 
 @contextmanager
@@ -96,7 +148,7 @@ def config_lock(
     path = lock_path(config_path)
     owner = (
         f"pid {os.getpid()} on {socket.gethostname()} since "
-        f"{time.strftime('%Y-%m-%d %H:%M:%S')}"
+        f"{time.strftime('%Y-%m-%d %H:%M:%S')}, id {secrets.token_hex(4)}"
     )
     deadline = time.monotonic() + wait_seconds
     while True:
@@ -124,7 +176,27 @@ def config_lock(
     try:
         yield
     finally:
-        _remove_lock(path)
+        _release(path, owner)
+
+
+def _release(path: Path, owner: str) -> None:
+    """Delete the lock when it still holds ``owner``. A lock another process
+    took over (this one was stopped for longer than the stale time) is left
+    in place. A lock that cannot be read is deleted, as before."""
+    try:
+        current = path.read_text(encoding="utf-8").strip()
+    except FileNotFoundError:
+        return
+    except OSError:
+        current = None
+    if current is not None and current != owner:
+        print(
+            f"[config] The lock {path.as_posix()} was taken over by another rag-mcp process "
+            f"while this one held it (now: {current or 'owner unknown'}). It was left in place.",
+            file=sys.stderr,
+        )
+        return
+    _remove_lock(path)
 
 
 def _remove_lock(path: Path) -> None:

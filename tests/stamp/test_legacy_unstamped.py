@@ -437,7 +437,11 @@ def tool_ctx(ws, monkeypatch):
     )
     monkeypatch.setattr(management, "_ctx", ctx)
     monkeypatch.setattr(logs, "_ctx", ctx)
-    monkeypatch.setattr(loader, "save", lambda cfg: None)
+    # A rejected tool must not change config.yaml (ConfigLoader.update).
+    def no_config_change(*args, **kwargs):
+        pytest.fail("the rejected tool changed config.yaml")
+
+    monkeypatch.setattr(loader, "update", no_config_change)
     return SimpleNamespace(management=management, logs=logs)
 
 

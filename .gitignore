@@ -13,6 +13,7 @@ config/config.docker.yaml
 config.yaml
 # Left only by a process that stopped while it changed config.yaml (config_lock.py)
 config.yaml.lock
+config.yaml.lock.break
 .config.yaml.*.tmp
 reindex_log*
 

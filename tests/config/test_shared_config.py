@@ -4,11 +4,13 @@ lock of config_lock, ConfigLoader.update and ToolContext.refresh_config.
 
 import errno
 import os
+import re
 import subprocess
 import sys
 import textwrap
 import time
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
@@ -322,3 +324,124 @@ def test_a_held_lock_makes_the_other_writer_wait_then_fail(workspace):
     assert f"pid {os.getpid()}" in str(info.value)
     assert cfg.read_bytes() == before
     assert not lock_path(cfg).exists()
+
+
+def _age(path: Path, seconds: float) -> None:
+    old = time.time() - seconds
+    os.utime(path, (old, old))
+
+
+def test_a_lock_replaced_after_the_first_age_check_is_not_deleted(workspace, monkeypatch):
+    """The race of two takers: the lock looked abandoned at the first check,
+    then another process took it over. The second check, made with the
+    breaker file, sees the new lock and leaves it."""
+    lock = lock_path(workspace / "config.yaml")
+    lock.write_text("pid 2 on other since now, id 0000beef", encoding="utf-8")  # the new lock
+    real_stat = config_lock.os.stat
+    calls = []
+
+    def stat(path, *args, **kwargs):
+        if Path(path) == lock and not calls:
+            calls.append(1)
+            return SimpleNamespace(st_mtime=time.time() - 2 * config_lock.LOCK_STALE_SECONDS)
+        return real_stat(path, *args, **kwargs)
+
+    monkeypatch.setattr(config_lock.os, "stat", stat)
+    assert config_lock._take_over_stale(lock, config_lock.LOCK_STALE_SECONDS) is False
+    monkeypatch.undo()
+    assert lock.read_text(encoding="utf-8") == "pid 2 on other since now, id 0000beef"
+    assert not config_lock.breaker_path(lock).exists()
+
+
+def test_a_breaker_held_by_another_process_blocks_the_take_over(workspace):
+    lock = lock_path(workspace / "config.yaml")
+    lock.write_text("pid 1 on old-host since 2020-01-01 00:00:00", encoding="utf-8")
+    _age(lock, 2 * config_lock.LOCK_STALE_SECONDS)
+    breaker = config_lock.breaker_path(lock)
+    breaker.write_text("", encoding="utf-8")
+    assert config_lock._take_over_stale(lock, config_lock.LOCK_STALE_SECONDS) is False
+    assert lock.exists() and breaker.exists()
+
+
+def test_an_abandoned_breaker_is_deleted_and_the_lock_taken_over(workspace, capsys):
+    cfg = workspace / "config.yaml"
+    lock = lock_path(cfg)
+    lock.write_text("pid 1 on old-host since 2020-01-01 00:00:00", encoding="utf-8")
+    _age(lock, 2 * config_lock.LOCK_STALE_SECONDS)
+    breaker = config_lock.breaker_path(lock)
+    breaker.write_text("", encoding="utf-8")
+    _age(breaker, 2 * config_lock.LOCK_STALE_SECONDS)
+
+    ConfigLoader(cfg).update(put_project(_project(workspace, "beta")))
+
+    assert [p.name for p in ConfigLoader(cfg).load().projects] == ["alpha", "beta"]
+    assert not lock.exists() and not breaker.exists()
+    assert capsys.readouterr().err.count("Taking over the lock") == 1
+
+
+_TAKERS = textwrap.dedent(
+    """
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, sys.argv[3])
+    from rag_mcp.config_loader import ConfigLoader, SourcePattern, append_source
+    loader = ConfigLoader(Path(sys.argv[1]))
+    for i in range(10):
+        loader.update(append_source("alpha", SourcePattern(pattern=f"{sys.argv[2]}/{i}/*.md", type="documentation")))
+    """
+)
+
+
+def test_four_processes_on_an_abandoned_lock_take_it_over_once(workspace):
+    cfg = workspace / "config.yaml"
+    lock = lock_path(cfg)
+    lock.write_text("pid 1 on old-host since 2020-01-01 00:00:00", encoding="utf-8")
+    _age(lock, 2 * config_lock.LOCK_STALE_SECONDS)
+    script = workspace / "takers.py"
+    script.write_text(_TAKERS, encoding="utf-8")
+    runs = [
+        subprocess.Popen(
+            [sys.executable, str(script), str(cfg), tag, str(_SRC)],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        )
+        for tag in ("a", "b", "c", "d")
+    ]
+    errors = ""
+    for run in runs:
+        _, err = run.communicate(timeout=120)
+        assert run.returncode == 0, err
+        errors += err
+
+    assert len(_patterns(cfg, "alpha")) == 1 + 40
+    assert errors.count("Taking over the lock") == 1
+    assert not lock.exists() and not config_lock.breaker_path(lock).exists()
+
+
+def test_a_lock_taken_over_while_held_is_left_in_place(workspace, capsys):
+    cfg = workspace / "config.yaml"
+    lock = lock_path(cfg)
+    with config_lock.config_lock(cfg):
+        own = lock.read_text(encoding="utf-8")
+        assert re.fullmatch(rf"pid {os.getpid()} on .+ since .+, id [0-9a-f]{{8}}", own)
+        lock.write_text("pid 5678 on other since later, id 9b1e77a2", encoding="utf-8")
+    assert lock.read_text(encoding="utf-8") == "pid 5678 on other since later, id 9b1e77a2"
+    assert (
+        f"[config] The lock {lock.as_posix()} was taken over by another rag-mcp process while "
+        f"this one held it (now: pid 5678 on other since later, id 9b1e77a2). It was left in place."
+    ) in capsys.readouterr().err
+
+
+def test_a_lock_that_cannot_be_read_on_release_is_deleted(workspace, monkeypatch):
+    cfg = workspace / "config.yaml"
+    lock = lock_path(cfg)
+    real_read = Path.read_text
+
+    def read_text(self, *args, **kwargs):
+        if self == lock:
+            raise PermissionError("in use")
+        return real_read(self, *args, **kwargs)
+
+    with config_lock.config_lock(cfg):
+        monkeypatch.setattr(Path, "read_text", read_text)
+    monkeypatch.undo()
+    assert not lock.exists()
