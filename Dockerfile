@@ -52,7 +52,6 @@ RUN python -c "from sentence_transformers import SentenceTransformer; SentenceTr
 # /build, which the runtime stage does not have.
 COPY README.md LICENSE MANIFEST.in ./
 COPY src/ ./src/
-COPY scripts/ ./scripts/
 RUN uv sync --locked --no-editable --no-cache
 
 # ---------------------------------------------------------------------------

@@ -9,7 +9,7 @@ identical, but invoked through `docker run` with volume mounts rather than direc
 rag-mcp <command> [options]
 ```
 
-Commands: [`serve`](#serve) · [`index`](#index) · [`config`](#config) · [`docs`](#docs) · [`get_metrics`](#get_metrics)
+Commands: [`serve`](#serve) · [`index`](#index) · [`discover`](#discover) · [`config`](#config) · [`docs`](#docs) · [`get_metrics`](#get_metrics)
 
 Running `rag-mcp` with no arguments is equivalent to `rag-mcp index`.
 
@@ -99,6 +99,36 @@ rag-mcp index --add-pattern --project NAME --pattern GLOB [--type TYPE] [--descr
 > `rag-mcp index` and `python indexer.py` of a repository checkout take the same options. They
 > differ only in the config they read: the checkout's `config/config.yaml`, or the per-user
 > config (see [`config`](#config)). `RAG_CONFIG_PATH` overrides both.
+
+---
+
+## `discover`
+
+Adds the root folders under a directory to `config.yaml`, one project per folder, with the source
+patterns detected in each folder. It does not index: run `rag-mcp index` afterwards.
+
+```bash
+rag-mcp discover D:/GitHub              # list the folders and ask which ones to add
+rag-mcp discover D:/GitHub --list       # only print the numbered list
+rag-mcp discover D:/GitHub --select 1,3 # add folders 1 and 3 (also: all, none)
+rag-mcp discover D:/GitHub --all        # add every folder
+```
+
+| Flag | Effect |
+|---|---|
+| `--select S` | Comma-separated numbers from the list, `all` or `none`, with no prompt. |
+| `--all` | Select every folder. |
+| `--list` | Print the numbered list and exit. Nothing is written. |
+| `--ignore P ...` | Hide the folders whose names start with one of these prefixes, in addition to `discovery_ignore` in `config.yaml`. |
+| `--config PATH` | The `config.yaml` to change. Default: `RAG_CONFIG_PATH`, else the per-user config (see [`config`](#config)). |
+
+Without `--select` or `--all` and without a terminal, every folder is selected. Projects added by
+an earlier run (description `Auto-discovered: ...`) are replaced by the new selection. Other
+projects are kept, and a selected folder that is already one of them is skipped. Folders whose
+names start with `.` are not listed.
+
+`scripts/setup_discover.py` of a repository checkout runs the same code with `config/config.yaml`
+of the checkout as the default. The setup scripts use it.
 
 ---
 

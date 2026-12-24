@@ -61,6 +61,8 @@ Changes since 1.2.1 (2026-08-13).
 - `doc/TROUBLESHOOTING.md`, "Several MCP clients on one index": the limits of several servers on
   one local index and how to count the running servers.
   `doc/specifications/shared-store/future-options.md` describes the migration to a Chroma server.
+- `rag-mcp discover ROOT`: adds the root folders under `ROOT` to `config.yaml` as projects, as
+  `setup.bat` and `setup.sh` do in a checkout. It uses `RAG_CONFIG_PATH`, else the per-user config.
 - `clear_project_index` also deletes the index of a removed project, and an index whose project is
   no longer in `config.yaml`.
 
@@ -173,6 +175,8 @@ Changes since 1.2.1 (2026-08-13).
 - A running server reloads the project list from `config.yaml` before a tool call when the file
   changed, so it sees the projects that the indexer or another server added or removed. A change
   of model or storage is not applied: the server writes a line on stderr that asks for a restart.
+- The wheel no longer installs a top-level `scripts` package or the `discover` command. Both came
+  from the repository's `scripts/` folder, and `discover` is now `rag-mcp discover`.
 
 ### Fixed
 
@@ -228,6 +232,11 @@ Changes since 1.2.1 (2026-08-13).
   read earlier. Every change now reads the file, applies the change and replaces the file
   atomically, under the lock file `config.yaml.lock`. A process waits up to 10 seconds for the
   lock and takes over a lock file older than 30 seconds. A write that fails leaves the old file.
+- Since 1.2.1 or earlier, `setup.bat` and `setup.sh` saved the discovered projects to
+  `src/rag_mcp/config/config.yaml`, which the server does not read, so a new setup had no projects
+  to index. `scripts/setup_discover.py` without `--config` now uses `RAG_CONFIG_PATH`, else
+  `config/config.yaml` of the checkout. The `discover` command of a pip or uvx install wrote to
+  `rag_mcp/config/config.yaml` inside the installed package by the same rule.
 
 ### Security
 
@@ -285,3 +294,8 @@ Changes since 1.2.1 (2026-08-13).
   your image, volume and projects folder.
 - **Absolute `storage.path`.** Older versions wrote the resolved path into `config.yaml`. It stays
   as written. Change it back to `./data` by hand if you want the default location.
+- **`discover` command.** Use `rag-mcp discover` instead. A pip or uvx install kept the projects it
+  discovered inside the installed package, and an upgrade removes them: run `rag-mcp discover`
+  again. If a checkout has `src/rag_mcp/config/config.yaml`, it holds the projects that `setup.bat`
+  or `setup.sh` discovered: copy them to `config/config.yaml` or run the setup again, then delete
+  the file.

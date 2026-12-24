@@ -59,11 +59,12 @@ explicit = true
 
 [project.scripts]
 rag-mcp = "rag_mcp.cli:main"
-discover = "scripts.setup_discover:main"
 
+# Only rag_mcp: the repository's scripts/ folder is run as files (setups,
+# CI) and is not installed. Project discovery is rag-mcp discover.
 [tool.setuptools.packages.find]
-where = ["src", "."]
-include = ["rag_mcp*", "scripts*"]
+where = ["src"]
+include = ["rag_mcp*"]
 
 # Bundle the config templates and metadata inside the wheel itself (not just
 # the sdist via MANIFEST.in) so `pip install`/`uvx` installs can seed a real

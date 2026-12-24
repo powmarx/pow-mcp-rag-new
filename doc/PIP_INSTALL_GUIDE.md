@@ -341,7 +341,7 @@ rag-mcp index --reset
 ```
 
 See [CLI_REFERENCE.md](CLI_REFERENCE.md) (or `rag-mcp docs cli`) for every flag and
-environment variable across all four subcommands (`serve`, `index`, `config`, `docs`).
+environment variable across all subcommands (`serve`, `index`, `discover`, `config`, `docs`, `get_metrics`).
 
 ### MCP config
 

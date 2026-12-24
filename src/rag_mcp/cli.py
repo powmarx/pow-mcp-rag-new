@@ -11,6 +11,7 @@ Usage:
     rag-mcp index --prune        # remove stale chunks
     rag-mcp index --estimate     # dry-run size estimate
     rag-mcp index --list-projects # list indexed projects and chunk counts
+    rag-mcp discover ROOT        # add the root folders under ROOT to config.yaml
     rag-mcp config               # show resolved config path
     rag-mcp config --init        # seed config from template and exit
     rag-mcp docs                 # list bundled docs
@@ -161,6 +162,14 @@ def main() -> None:
             from rag_mcp._indexer import main as indexer_main
             indexer_main()
 
+        case "discover":
+            # No _prepare_env: it creates the per-user config, and --list
+            # must not write files (rag_mcp._discover creates it when needed).
+            sys.argv = [sys.argv[0]] + args[1:]
+
+            from rag_mcp._discover import main as discover_main
+            discover_main()
+
         case "serve":
             _prepare_env()
             rest = args[1:] if args and args[0] == "serve" else args
@@ -176,6 +185,7 @@ def main() -> None:
                 "Commands:\n"
                 "  serve    Start the MCP server (default: stdio transport)\n"
                 "  index    Index project files into ChromaDB\n"
+                "  discover Add the root folders under a directory to config.yaml as projects\n"
                 "  config   Show resolved config and data paths\n"
                 "  docs     List or print bundled documentation (tools, log-indexing, log-patterns, cli, observability, model-change)\n"
                 "  get_metrics  Replay the JSONL event log (tool calls, embed failures, backfills); --json for raw output\n"

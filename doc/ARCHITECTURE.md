@@ -133,7 +133,7 @@ pow-mcp-rag-new/
 │   ├── LOG_INDEXING_GUIDE.md           # Log indexing usage guide
 │   └── LOG_PATTERN_CONFIGURATION.md    # How to write log pattern configs for new formats
 ├── scripts/
-│   ├── setup_discover.py  # Lists root folders under PROJECTS_ROOT, builds project config
+│   ├── setup_discover.py  # Shim: runs rag_mcp/_discover.py (rag-mcp discover) with config/config.yaml
 │   ├── setup_mcp_config.py # Writes/merges the MCP server entry into mcp.json / .vscode/mcp.json
 │   │                        # (native venv, --docker, and --uvx modes)
 │   └── sync_package_data.py # Copies config/*.yaml|json into src/rag_mcp/data/ before building
