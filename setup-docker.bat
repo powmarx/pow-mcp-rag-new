@@ -191,9 +191,13 @@ if errorlevel 1 (
 
 echo.
 echo [3/4] Indexing selected projects into volume %DATA_VOLUME% ...
+REM Messages of the indexer show the command of this run (rag_mcp/commands.py).
+REM Delayed expansion keeps characters such as & in the folder name inside the value.
+set "INDEX_COMMAND=docker run --rm -v \"!PROJECTS_FWD!:/projects:ro\" -v !DATA_VOLUME!:/app/data !IMAGE_TAG! rag-mcp index"
 docker run --rm ^
     -v "%PROJECTS_FWD%:/projects:ro" ^
     -v "%DATA_VOLUME%:/app/data" ^
+    -e "RAG_INDEX_COMMAND=!INDEX_COMMAND!" ^
     %IMAGE_TAG% ^
     rag-mcp index
 if errorlevel 1 (

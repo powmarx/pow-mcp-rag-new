@@ -177,6 +177,8 @@ Changes since 1.2.1 (2026-08-13).
   of model or storage is not applied: the server writes a line on stderr that asks for a restart.
 - The wheel no longer installs a top-level `scripts` package or the `discover` command. Both came
   from the repository's `scripts/` folder, and `discover` is now `rag-mcp discover`.
+- `setup.bat` and `setup.sh` stop with an error when the Python they find is older than 3.12.
+  Before, the setup went on with it.
 
 ### Fixed
 
@@ -237,6 +239,13 @@ Changes since 1.2.1 (2026-08-13).
   to index. `scripts/setup_discover.py` without `--config` now uses `RAG_CONFIG_PATH`, else
   `config/config.yaml` of the checkout. The `discover` command of a pip or uvx install wrote to
   `rag_mcp/config/config.yaml` inside the installed package by the same rule.
+- `setup.bat` and `setup.sh` ended with a connection test that always failed: it ran
+  `tests/test_mcp_connection.py`, which moved to `tests/server/`, with pytest, which
+  `requirements.txt` does not install. The setups now run `server.py --list-tools`, which loads
+  `config/config.yaml`, opens the index and lists the tools, and show the error when it fails.
+- The indexing step of `setup-docker.bat` and `setup-docker.sh` showed the indexer command in its
+  messages with the default image and data volume and a `<projects folder>` placeholder. It now
+  shows the command of the setup run, like the MCP entry.
 
 ### Security
 

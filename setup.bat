@@ -22,6 +22,14 @@ if not exist "%PYTHON%" (
     set PYTHON=python
 )
 
+REM The code needs Python 3.12 or later (requires-python in pyproject.toml).
+"%PYTHON%" -c "import sys; ok = sys.version_info >= (3, 12); ok or print('Found Python {}.{} at {}.'.format(sys.version_info[0], sys.version_info[1], sys.executable)); sys.exit(0 if ok else 1)"
+if not errorlevel 1 goto python_ok
+echo ERROR: Python 3.12 or later is required (checked: %PYTHON%).
+pause
+exit /b 1
+:python_ok
+
 echo [1/5] Creating virtual environment...
 "%PYTHON%" -m venv "%~dp0.venv"
 if errorlevel 1 (
@@ -102,12 +110,12 @@ if exist "%USERPROFILE%\.kiro" (
 )
 
 echo.
-echo [verify] Running MCP connection smoke test...
-"%~dp0.venv\Scripts\python.exe" -m pytest "%~dp0tests\test_mcp_connection.py" -q --tb=short 2>nul
+echo [verify] Checking that the MCP server starts (server.py --list-tools)...
+"%~dp0.venv\Scripts\python.exe" "%~dp0server.py" --list-tools >nul
 if errorlevel 1 (
-    echo   [WARN] Some connection tests failed. Check server.py and config.yaml.
+    echo   [WARN] The server did not start. The error is above.
 ) else (
-    echo   [OK] All connection tests passed!
+    echo   [OK] The server starts: it loads the config, opens the index and lists its tools.
 )
 
 echo.

@@ -25,6 +25,12 @@ else
     exit 1
 fi
 
+# The code needs Python 3.12 or later (requires-python in pyproject.toml).
+if ! "$PYTHON" -c "import sys; ok = sys.version_info >= (3, 12); ok or print('Found Python {}.{} at {}.'.format(sys.version_info[0], sys.version_info[1], sys.executable)); sys.exit(0 if ok else 1)"; then
+    echo "ERROR: Python 3.12 or later is required (checked: $PYTHON)."
+    exit 1
+fi
+
 echo "[1/5] Creating virtual environment..."
 "$PYTHON" -m venv "$SCRIPT_DIR/.venv"
 
@@ -95,11 +101,11 @@ else
 fi
 
 echo ""
-echo "[verify] Running MCP connection smoke test..."
-if "$SCRIPT_DIR/.venv/bin/python" -m pytest "$SCRIPT_DIR/tests/test_mcp_connection.py" -q --tb=short 2>/dev/null; then
-    echo "  [OK] All connection tests passed!"
+echo "[verify] Checking that the MCP server starts (server.py --list-tools)..."
+if "$SCRIPT_DIR/.venv/bin/python" "$SCRIPT_DIR/server.py" --list-tools > /dev/null; then
+    echo "  [OK] The server starts: it loads the config, opens the index and lists its tools."
 else
-    echo "  [WARN] Some connection tests failed. Check server.py and config.yaml."
+    echo "  [WARN] The server did not start. The error is above."
 fi
 
 echo ""

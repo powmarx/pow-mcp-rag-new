@@ -114,9 +114,11 @@ fi
 
 echo ""
 echo "[3/4] Indexing selected projects into volume $DATA_VOLUME ..."
+# Messages of the indexer show the command of this run (rag_mcp/commands.py).
 if ! docker run --rm \
     -v "$PROJECTS_ROOT":/projects:ro \
     -v "$DATA_VOLUME":/app/data \
+    -e "RAG_INDEX_COMMAND=docker run --rm -v \"$PROJECTS_ROOT:/projects:ro\" -v $DATA_VOLUME:/app/data $IMAGE_TAG rag-mcp index" \
     "$IMAGE_TAG" \
     rag-mcp index; then
     echo "WARNING: Indexing had issues. Review the output above."
