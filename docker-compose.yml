@@ -51,8 +51,10 @@ services:
     build: .
     image: ${IMAGE_NAME:-rag-mcp}:${IMAGE_TAG:-latest}
     command: ["rag-mcp", "serve", "--http"]
+    # Published on 127.0.0.1 only: the HTTP transport has no authentication.
+    # MCP_HTTP_LISTEN=0.0.0.0 accepts connections from other machines.
     ports:
-      - "8000:8000"
+      - "${MCP_HTTP_LISTEN:-127.0.0.1}:8000:8000"
     environment:
       - MCP_HTTP_PORT=8000
       - MCP_HTTP_PATH=${MCP_HTTP_PATH:-/mcp}

@@ -11,7 +11,7 @@ server.py of a checkout calls it, and None for the rag-mcp command:
 Flags:
     --reindex     Re-index changed files of every project in the background after startup
     --no-reindex  Accepted for older configs. The server does not re-index by default.
-    --http        Streamable HTTP transport (MCP_HTTP_PORT, --port N, MCP_HTTP_PATH)
+    --http        Streamable HTTP transport (--host H, MCP_HTTP_HOST, --port N, MCP_HTTP_PORT, MCP_HTTP_PATH)
     --list-tools  Print the tools and exit
 
 ``build_server`` does the startup and returns a ``Server`` without running the
@@ -251,29 +251,55 @@ def _server_info(repo_root: Path | None) -> dict:
     return {"name": "rag-mcp", "version": "1.0.0"}
 
 
+LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "::1")
+
+
+def _flag_value(argv: list[str], flag: str) -> str | None:
+    """The value after ``flag`` in argv, or None when the flag or its value is missing."""
+    if flag in argv:
+        idx = argv.index(flag)
+        if idx + 1 < len(argv):
+            return argv[idx + 1]
+    return None
+
+
+def _warn_if_exposed(host: str, port: int) -> None:
+    """Warn when the HTTP transport accepts connections from other machines.
+    Not in the Docker image, where the published port (docker run -p)
+    decides who can connect."""
+    if host in LOOPBACK_HOSTS or os.environ.get("RAG_RUNTIME") == "docker":
+        return
+    _log(
+        f"[warning] The HTTP transport listens on {host}:{port} with no authentication: "
+        f"any machine that can reach this port can call every tool, including "
+        f"clear_project_index. Use --host 127.0.0.1 unless the network is trusted."
+    )
+
+
 def _http_settings(argv: list[str]) -> tuple[str, int, str]:
-    """Host, port and path of the HTTP transport. MCP_HTTP_PORT is used as
-    given. Otherwise --port N (default 8000) is the first port tried, and the
-    next free one is taken when it is in use."""
+    """Host, port and path of the HTTP transport.
+
+    The host is --host H, else MCP_HTTP_HOST, else 127.0.0.1. The flag wins
+    over the variable because the Docker image sets MCP_HTTP_HOST=0.0.0.0 as
+    its default. MCP_HTTP_PORT is used as given. Otherwise --port N (default
+    8000) is the first port tried, and the next free one is taken when it is
+    in use."""
     import socket
 
-    host = "0.0.0.0"
+    host = _flag_value(argv, "--host") or os.environ.get("MCP_HTTP_HOST", "").strip() or "127.0.0.1"
     path = os.environ.get("MCP_HTTP_PATH", "/mcp")
     env_port = os.environ.get("MCP_HTTP_PORT")
     if env_port:
         port = int(env_port)
         _log(f"[startup] HTTP transport on {host}:{port}{path} (MCP_HTTP_PORT)")
+        _warn_if_exposed(host, port)
         return host, port, path
 
-    requested = 8000
-    if "--port" in argv:
-        idx = argv.index("--port")
-        if idx + 1 < len(argv):
-            requested = int(argv[idx + 1])
-
+    requested = int(_flag_value(argv, "--port") or 8000)
+    family = socket.AF_INET6 if ":" in host else socket.AF_INET
     max_tries = 10
     for port in range(requested, requested + max_tries):
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        with socket.socket(family, socket.SOCK_STREAM) as s:
             s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             try:
                 s.bind((host, port))
@@ -282,6 +308,7 @@ def _http_settings(argv: list[str]) -> tuple[str, int, str]:
         if port != requested:
             _log(f"[startup] Port {requested} in use — using {port} instead")
         _log(f"[startup] HTTP transport on {host}:{port}{path}")
+        _warn_if_exposed(host, port)
         return host, port, path
     raise OSError(
         f"No free port found in range {requested}–{requested + max_tries - 1}. "

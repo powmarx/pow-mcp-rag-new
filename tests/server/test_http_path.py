@@ -1,165 +1,182 @@
 """
-Tests for configurable HTTP endpoint path (MCP_HTTP_PATH env var).
-
-Covers:
-1. Default path is /mcp when MCP_HTTP_PATH is not set
-2. MCP_HTTP_PATH env var overrides to custom path
-3. FastMCP receives the correct streamable_http_path argument
-4. Startup log message includes the custom path
-5. Path with and without leading slash is handled
-6. Live HTTP test: /mcp responds (existing container on port 8001)
-7. Live HTTP test: custom path responds when container uses it
+The HTTP transport settings of rag_mcp._server._http_settings: host, port
+and path, and the warning for an address other machines can reach. The live
+tests at the end need a container on port 8001 and are skipped without one.
 """
 
 import json
-import os
-import sys
-import tempfile
+import re
+import socket
 from pathlib import Path
-from unittest.mock import MagicMock, call, patch
 
 import pytest
+
+from rag_mcp import _server
 
 SCRIPT_DIR = Path(__file__).parent.parent.parent
 assert (SCRIPT_DIR / "pyproject.toml").exists(), (
     f"SCRIPT_DIR did not resolve to the repo root: {SCRIPT_DIR}"
 )
-sys.path.insert(0, str(SCRIPT_DIR / "src"))
-sys.path.insert(0, str(SCRIPT_DIR))
+
+_WARNING = "with no authentication"
+
+
+@pytest.fixture
+def http_env(monkeypatch):
+    for name in ("MCP_HTTP_HOST", "MCP_HTTP_PORT", "MCP_HTTP_PATH", "RAG_RUNTIME"):
+        monkeypatch.delenv(name, raising=False)
+    return monkeypatch
+
+
+def _free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def _settings(argv, capsys):
+    result = _server._http_settings(argv)
+    return result, capsys.readouterr().err
 
 
 # =============================================================================
-# Helpers
+# Host
 # =============================================================================
 
-def _capture_http_path_from_server_module(env_overrides: dict) -> str:
-    """
-    Re-execute just the path-resolution logic from server.py in isolation.
-    Returns the resolved _http_path value.
-    """
-    with patch.dict(os.environ, env_overrides, clear=False):
-        path = os.environ.get("MCP_HTTP_PATH", "/mcp")
-    return path
+
+def test_default_host_is_loopback_without_a_warning(http_env, capsys):
+    port = _free_port()
+    (host, got_port, path), err = _settings(["--http", "--port", str(port)], capsys)
+    assert (host, got_port, path) == ("127.0.0.1", port, "/mcp")
+    assert f"[startup] HTTP transport on 127.0.0.1:{port}/mcp" in err
+    assert _WARNING not in err
 
 
-def _build_fastmcp_call_args(http_path: str) -> dict:
-    """Simulate what server.py passes to FastMCP in HTTP mode."""
-    return {
-        "host": "0.0.0.0",
-        "port": 8000,
-        "streamable_http_path": http_path,
-    }
+def test_mcp_http_host_is_used_without_the_flag(http_env, capsys):
+    http_env.setenv("MCP_HTTP_HOST", "0.0.0.0")
+    http_env.setenv("MCP_HTTP_PORT", "8123")
+    (host, _, _), _ = _settings(["--http"], capsys)
+    assert host == "0.0.0.0"
 
 
-# =============================================================================
-# 1. Default path
-# =============================================================================
-
-def test_default_path_is_slash_mcp():
-    """When MCP_HTTP_PATH is not set, path defaults to /mcp."""
-    env = {k: v for k, v in os.environ.items() if k != "MCP_HTTP_PATH"}
-    with patch.dict(os.environ, env, clear=True):
-        path = os.environ.get("MCP_HTTP_PATH", "/mcp")
-    assert path == "/mcp"
-    print("  PASS: default path is /mcp")
+def test_the_host_flag_wins_over_the_variable(http_env, capsys):
+    """The image sets MCP_HTTP_HOST=0.0.0.0 as a default that a flag overrides."""
+    http_env.setenv("MCP_HTTP_HOST", "0.0.0.0")
+    http_env.setenv("MCP_HTTP_PORT", "8123")
+    (host, _, _), _ = _settings(["--http", "--host", "127.0.0.1"], capsys)
+    assert host == "127.0.0.1"
 
 
-# =============================================================================
-# 2. MCP_HTTP_PATH override
-# =============================================================================
-
-@pytest.mark.parametrize(
-    "env_value, expected_path",
-    [
-        pytest.param("/rag-mcp", "/rag-mcp", id="override"),
-        pytest.param("/rag-mcp", "/rag-mcp", id="custom_rag-mcp"),
-        pytest.param("/api/v1/mcp", "/api/v1/mcp", id="custom_api_v1_mcp"),
-        pytest.param("/rag", "/rag", id="custom_rag"),
-        pytest.param("/my-server", "/my-server", id="custom_my-server"),
-    ],
-)
-def test_env_var_overrides_path(env_value, expected_path):
-    """MCP_HTTP_PATH env var should override the default /mcp path for any custom value."""
-    with patch.dict(os.environ, {"MCP_HTTP_PATH": env_value}):
-        path = os.environ.get("MCP_HTTP_PATH", "/mcp")
-    assert path == expected_path, f"Expected {expected_path}, got {path}"
-    print(f"  PASS: MCP_HTTP_PATH={env_value} overrides default to {expected_path}")
+def test_a_host_flag_without_a_value_keeps_the_default(http_env, capsys):
+    http_env.setenv("MCP_HTTP_PORT", "8123")
+    (host, _, _), _ = _settings(["--http", "--host"], capsys)
+    assert host == "127.0.0.1"
 
 
-# =============================================================================
-# 3. FastMCP receives correct streamable_http_path
-# =============================================================================
+def test_an_exposed_host_prints_the_warning(http_env, capsys):
+    http_env.setenv("MCP_HTTP_PORT", "8123")
+    _, err = _settings(["--http", "--host", "0.0.0.0"], capsys)
+    assert (
+        "[warning] The HTTP transport listens on 0.0.0.0:8123 with no authentication: any "
+        "machine that can reach this port can call every tool, including clear_project_index. "
+        "Use --host 127.0.0.1 unless the network is trusted."
+    ) in err
 
-@pytest.mark.parametrize(
-    "env_value, expected_path",
-    [
-        pytest.param("/custom-path", "/custom-path", id="custom_path"),
-        pytest.param(None, "/mcp", id="default_path"),
-    ],
-)
-def test_fastmcp_receives_custom_path(env_value, expected_path):
-    """FastMCP constructor should be called with the resolved path, custom or default."""
-    if env_value is None:
-        env = {k: v for k, v in os.environ.items() if k != "MCP_HTTP_PATH"}
-        with patch.dict(os.environ, env, clear=True):
-            http_path = os.environ.get("MCP_HTTP_PATH", "/mcp")
-            kwargs = _build_fastmcp_call_args(http_path)
-    else:
-        with patch.dict(os.environ, {"MCP_HTTP_PATH": env_value}):
-            http_path = os.environ.get("MCP_HTTP_PATH", "/mcp")
-            kwargs = _build_fastmcp_call_args(http_path)
 
-    assert kwargs["streamable_http_path"] == expected_path
-    print(f"  PASS: FastMCP would receive streamable_http_path={expected_path}")
+@pytest.mark.parametrize("host", ["127.0.0.1", "localhost", "::1"])
+def test_loopback_hosts_print_no_warning(http_env, capsys, host):
+    http_env.setenv("MCP_HTTP_PORT", "8123")
+    _, err = _settings(["--http", "--host", host], capsys)
+    assert _WARNING not in err
+
+
+def test_no_warning_in_the_docker_image(http_env, capsys):
+    """In the image, docker run -p decides who can connect."""
+    http_env.setenv("RAG_RUNTIME", "docker")
+    http_env.setenv("MCP_HTTP_HOST", "0.0.0.0")
+    http_env.setenv("MCP_HTTP_PORT", "8000")
+    (host, _, _), err = _settings(["--http"], capsys)
+    assert host == "0.0.0.0"
+    assert _WARNING not in err
 
 
 # =============================================================================
-# 4. Startup log includes the path
+# Port
 # =============================================================================
 
-@pytest.mark.parametrize(
-    "env_value, expected_path",
-    [
-        pytest.param("/rag-mcp", "/rag-mcp", id="custom_path"),
-        pytest.param(None, "/mcp", id="default_path"),
-    ],
-)
-def test_startup_log_includes_custom_path(env_value, expected_path):
-    """Startup log message should include the resolved path, custom or default."""
-    http_host = "0.0.0.0"
-    http_port = 8000
 
-    if env_value is None:
-        env = {k: v for k, v in os.environ.items() if k != "MCP_HTTP_PATH"}
-        env["MCP_HTTP_PORT"] = "8000"
-        with patch.dict(os.environ, env, clear=True):
-            http_path = os.environ.get("MCP_HTTP_PATH", "/mcp")
-            msg = f"[startup] HTTP transport on {http_host}:{http_port}{http_path} (MCP_HTTP_PORT)"
-    else:
-        with patch.dict(os.environ, {"MCP_HTTP_PATH": env_value, "MCP_HTTP_PORT": "8000"}):
-            http_path = os.environ.get("MCP_HTTP_PATH", "/mcp")
-            msg = f"[startup] HTTP transport on {http_host}:{http_port}{http_path} (MCP_HTTP_PORT)"
+def test_mcp_http_port_is_used_as_given(http_env, capsys):
+    http_env.setenv("MCP_HTTP_PORT", "8123")
+    (_, port, _), err = _settings(["--http", "--port", "9000"], capsys)
+    assert port == 8123
+    assert "[startup] HTTP transport on 127.0.0.1:8123/mcp (MCP_HTTP_PORT)" in err
 
-    assert expected_path in msg
-    if env_value is not None:
-        assert "/mcp" not in msg.split(expected_path)[0]  # not the old hardcoded value
-    print(f"  PASS: log message contains path: {msg}")
+
+def test_a_busy_port_moves_to_the_next_free_one(http_env, capsys):
+    busy = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        busy.bind(("127.0.0.1", 0))
+        busy.listen()
+        requested = busy.getsockname()[1]
+        (_, port, _), err = _settings(["--http", "--port", str(requested)], capsys)
+    finally:
+        busy.close()
+    assert port != requested
+    assert requested < port < requested + 10
+    assert f"Port {requested} in use" in err
+
+
+def test_no_free_port_is_an_error(http_env, monkeypatch):
+    class AlwaysBusy(socket.socket):
+        def bind(self, address):
+            raise OSError("in use")
+
+    monkeypatch.setattr(socket, "socket", AlwaysBusy)
+    with pytest.raises(OSError, match=r"No free port found in range 8000.8009"):
+        _server._http_settings(["--http"])
 
 
 # =============================================================================
-# 5. Path validation edge cases
+# Path
 # =============================================================================
 
-def test_empty_env_var_falls_back_to_default():
-    """Empty MCP_HTTP_PATH should NOT override — Python or() logic catches this."""
-    with patch.dict(os.environ, {"MCP_HTTP_PATH": ""}):
-        # The server uses: os.environ.get("MCP_HTTP_PATH", "/mcp")
-        # get() returns "" for empty string, so the default is NOT used.
-        # This is intentional — explicit empty string is the user's choice.
-        path = os.environ.get("MCP_HTTP_PATH", "/mcp")
-    # Document the actual behavior: empty string IS returned (not /mcp)
+
+@pytest.mark.parametrize("value", ["/rag-mcp", "/api/v1/mcp"])
+def test_mcp_http_path_sets_the_path(http_env, capsys, value):
+    http_env.setenv("MCP_HTTP_PATH", value)
+    http_env.setenv("MCP_HTTP_PORT", "8123")
+    (_, _, path), err = _settings(["--http"], capsys)
+    assert path == value
+    assert f"127.0.0.1:8123{value} (MCP_HTTP_PORT)" in err
+
+
+def test_an_empty_mcp_http_path_is_used_as_given(http_env, capsys):
+    http_env.setenv("MCP_HTTP_PATH", "")
+    http_env.setenv("MCP_HTTP_PORT", "8123")
+    (_, _, path), _ = _settings(["--http"], capsys)
     assert path == ""
-    print("  PASS: empty string env var returns '' (user's explicit choice, not /mcp)")
+
+
+# =============================================================================
+# Docker: the published port is on 127.0.0.1 by default
+# =============================================================================
+
+
+def test_compose_publishes_the_http_port_on_loopback():
+    text = (SCRIPT_DIR / "docker-compose.yml").read_text(encoding="utf-8")
+    assert '- "${MCP_HTTP_LISTEN:-127.0.0.1}:8000:8000"' in text
+    assert not re.search(r'^\s*- "8000:8000"', text, re.MULTILINE)
+
+
+def test_start_http_publishes_on_the_listen_address():
+    text = (SCRIPT_DIR / "start-http.ps1").read_text(encoding="utf-8")
+    assert '[string]$Listen    = "127.0.0.1"' in text
+    assert '$portMap = "${Listen}:${port}:8000"' in text
+
+
+def test_the_image_listens_on_every_interface():
+    text = (SCRIPT_DIR / "Dockerfile").read_text(encoding="utf-8")
+    assert "ENV MCP_HTTP_HOST=0.0.0.0" in text
 
 
 # =============================================================================
@@ -229,32 +246,3 @@ def test_live_server_name_is_rag_mcp():
     server_name = parsed["result"]["serverInfo"]["name"]
     assert server_name == "rag-mcp", f"Expected rag-mcp, got {server_name}"
     print(f"  PASS: serverInfo.name = '{server_name}'")
-
-
-if __name__ == "__main__":
-    # Note: parametrized tests (test_env_var_overrides_path, test_fastmcp_receives_custom_path,
-    # test_startup_log_includes_custom_path) require pytest to run their cases and are excluded here.
-    # Run: pytest tests/server/test_http_path.py -v -k "not live"
-    tests = [
-        test_default_path_is_slash_mcp,
-        test_empty_env_var_falls_back_to_default,
-        test_live_default_path_responds,
-        test_live_wrong_path_returns_404,
-        test_live_server_name_is_rag_mcp,
-    ]
-    passed = failed = skipped = 0
-    for t in tests:
-        try:
-            print(f"\n{t.__name__}")
-            t()
-            passed += 1
-        except pytest.skip.Exception as e:
-            print(f"  SKIP: {e}")
-            skipped += 1
-        except Exception as e:
-            print(f"  FAIL: {e}")
-            failed += 1
-    print(f"\n{'='*60}")
-    print(f"Results: {passed} passed, {failed} failed, {skipped} skipped")
-    if failed:
-        sys.exit(1)

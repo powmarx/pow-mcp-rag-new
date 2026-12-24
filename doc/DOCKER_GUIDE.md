@@ -165,6 +165,12 @@ after making changes — no terminal needed.
 Odysseus runs in Docker and connects to MCP servers over HTTP — not stdio. Start the HTTP
 server using the helper script or compose:
 
+The HTTP transport has no authentication: anyone who can connect can call every tool, including
+`clear_project_index`. `start-http.ps1` and `docker compose` publish the port on `127.0.0.1`, so
+only this machine and other containers (through `host.docker.internal` or the compose network)
+can connect. To accept connections from other machines, pass `-Listen 0.0.0.0` or set
+`MCP_HTTP_LISTEN=0.0.0.0`, on a trusted network only.
+
 ### `start-http.ps1` (recommended — handles port conflicts automatically)
 
 ```powershell
@@ -192,6 +198,7 @@ both sides always agree. Output:
 | Parameter | Default | Description |
 |-----------|---------|-------------|
 | `-StartPort` | `8000` | First port to probe |
+| `-Listen` | `127.0.0.1` | Host address the port is published on. `0.0.0.0` accepts connections from other machines |
 | `-MaxTries` | `10` | How many ports to try before giving up |
 | `-Name` | `rag-mcp-http` | Docker container name |
 | `-SRC` | `C:/GIT` | Host folder mounted as `/projects` |
@@ -345,7 +352,7 @@ docker run -i --rm \
 docker run -d --name rag-mcp-http \
   -v "$SRC:/projects:ro" \
   -v rag-mcp-data:/app/data \
-  -p 8000:8000 \
+  -p 127.0.0.1:8000:8000 \
   -e MCP_HTTP_PORT=8000 \
   --restart unless-stopped \
   rag-mcp:latest rag-mcp serve --http
@@ -360,6 +367,7 @@ docker run -d --name rag-mcp-http \
 | `--no-reindex` | Accepted for older configs and changes nothing: the server does not re-index at startup. Use explicit indexer runs to refresh the index. |
 | `--http` | Run Streamable HTTP transport instead of stdio (for Odysseus and other HTTP MCP clients) |
 | `--port N` | Port for `--http` mode (default: 8000). Auto-increments to next free port if busy. |
+| `--host H` | Address for `--http` mode (default: `127.0.0.1`). The image sets `MCP_HTTP_HOST=0.0.0.0`, and `-p` decides who can connect. |
 | `--list-tools` | Print available tools and exit |
 
 `MCP_HTTP_PORT` env var overrides `--port` and disables auto-fallback (use this in Docker where

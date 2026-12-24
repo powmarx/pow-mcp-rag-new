@@ -229,6 +229,14 @@ Changes since 1.2.1 (2026-08-13).
   atomically, under the lock file `config.yaml.lock`. A process waits up to 10 seconds for the
   lock and takes over a lock file older than 30 seconds. A write that fails leaves the old file.
 
+### Security
+
+- `rag-mcp serve --http` listens on `127.0.0.1` by default. It listened on `0.0.0.0`, so any
+  machine that could reach the port could call every tool, including `clear_project_index`, with
+  no authentication. `--host` and `MCP_HTTP_HOST` choose another address, and the server prints a
+  warning for one that is not a loopback address. `docker compose` and `start-http.ps1` publish
+  the port on `127.0.0.1`. `MCP_HTTP_LISTEN` (compose) and `-Listen` (`start-http.ps1`) change it.
+
 ### Upgrade notes
 
 - **Docker volumes created by 1.2.1.** The image now contains only `BAAI/bge-m3` and
@@ -261,6 +269,12 @@ Changes since 1.2.1 (2026-08-13).
   warning for it. When the configured model produces vectors of another size, for example an old
   384-dimension index with `BAAI/bge-m3`, indexing stops for that project and prints the reset
   command. Run it to rebuild the collection.
+- **HTTP clients on other machines or in containers.** A client on another machine needs
+  `--host 0.0.0.0` for `rag-mcp serve --http`, or `-Listen 0.0.0.0` with `start-http.ps1`, or
+  `MCP_HTTP_LISTEN=0.0.0.0` with compose. A container that connects through
+  `host.docker.internal` to `rag-mcp serve --http` running on the host, outside Docker, gets
+  `421 Invalid Host header` and also needs `--host 0.0.0.0`. Clients on the same machine, and
+  containers that connect to the server of `start-http.ps1` or compose, keep working.
 - **Startup re-index.** The server no longer re-indexes at startup. If you relied on it, add
   `--reindex` to the server arguments in `mcp.json`, or run the indexer after your files change.
 - **Removed projects.** `remove_project` no longer frees disk space. Call `clear_project_index`

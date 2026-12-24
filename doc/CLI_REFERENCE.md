@@ -24,6 +24,7 @@ rag-mcp serve                  # stdio transport, no re-index at startup
 rag-mcp serve --reindex        # stdio transport, re-index changed files in the background after startup
 rag-mcp serve --http           # Streamable HTTP transport instead of stdio
 rag-mcp serve --http --port 8080
+rag-mcp serve --http --host 0.0.0.0   # listen on every interface (no authentication)
 rag-mcp serve --list-tools     # print the tool list and exit (health check)
 ```
 
@@ -32,6 +33,7 @@ rag-mcp serve --list-tools     # print the tool list and exit (health check)
 | `--reindex` | Re-index changed files of every project in the background after startup. Projects with `auto_reindex: false` or `removed: true` are skipped, and the server answers tool calls while it runs. Off by default because there is no lock: two servers on the same index (two MCP clients, or a server and `rag-mcp index`) would write to it at the same time. |
 | `--no-reindex` | Accepted so that older `mcp.json` files keep working. It changes nothing, because the server does not re-index at startup by default. |
 | `--http` | Run Streamable HTTP transport instead of stdio. For MCP clients that connect over HTTP (e.g. Odysseus) rather than launching a subprocess. |
+| `--host H` | Address for `--http` mode (default: `127.0.0.1`, this machine only). The HTTP transport has no authentication, so `0.0.0.0` lets any machine that can reach the port call every tool, including `clear_project_index`. The server prints a warning for an address other than `127.0.0.1`, `localhost` or `::1`, except in the Docker image. With `127.0.0.1`, the server accepts only the host names `127.0.0.1`, `localhost` and `[::1]` (protection against DNS rebinding, from the `mcp` package), so a container that connects through `host.docker.internal` needs `--host 0.0.0.0`. |
 | `--port N` | Port for `--http` mode (default: `8000`). If busy, auto-increments to the next free port in range `N`–`N+9` and logs the actual port used. |
 | `--list-tools` | Print the available MCP tool list (name, params, first line of description) and exit. Useful as a health check without needing an MCP client. |
 
@@ -44,6 +46,7 @@ rag-mcp serve --list-tools     # print the tool list and exit (health check)
 | `RAG_INDEX_COMMAND` | The start of the indexer command that messages show (the reset after a model change, no index yet), e.g. `uvx --from pow-rag-mcp rag-mcp index`. The setup scripts write it into the MCP client entry. Without it, messages show `rag-mcp index`, the `docker run` form inside the image, or the interpreter and `indexer.py` of a checkout. |
 | `RAG_OBSERVABILITY_LOG_PATH` | Explicit path of the JSONL event log (tool calls, embedding failures, log-epoch backfills). Default: `<storage.path>/observability/events.jsonl`, next to the ChromaDB data. Honoured by `serve`, `index` and `get_metrics` alike. See [OBSERVABILITY.md](OBSERVABILITY.md). |
 | `RAG_OBSERVABILITY_STDERR` | Set to `0` (or `false`, `no`, `off`) to stop writing the JSON events and the `[observability] WARNING` lines to stderr. The event file and `get_metrics` are not affected. The JSON events never block on a full pipe (they are dropped and counted instead), but other free-text stderr lines are still written directly, so use it when the MCP client never reads the server's stderr. See [OBSERVABILITY.md](OBSERVABILITY.md). |
+| `MCP_HTTP_HOST` | Address for `--http` mode when `--host` is not given (default: `127.0.0.1`). The Docker image sets it to `0.0.0.0`, because a published port reaches the container on its network interface. The `-p` option of `docker run` then decides who can connect. |
 | `MCP_HTTP_PORT` | Overrides `--port` for `--http` mode and **disables** auto-fallback to another port — if the port is taken, startup fails immediately instead of silently binding elsewhere. Use this when something else (e.g. a container host port mapping) needs the port to match exactly. |
 | `MCP_HTTP_PATH` | HTTP endpoint path for `--http` mode (default: `/mcp`). Example: `/rag-mcp`. |
 | `HF_HUB_OFFLINE` | Set to `1` to suppress `sentence-transformers`'/`huggingface_hub`'s network reachability check on startup ("Warning: You are sending unauthenticated requests to the HF Hub..."). Safe once the embedding model and reranker are already cached locally (`~/.cache/huggingface/hub/`), which they are after the first successful run. `setup-pypi.bat` / `setup_mcp_config.py --uvx` / `remote_mcp_setup.py` set this by default in generated `mcp.json` entries (opt out with `remote_mcp_setup.py --no-hf-offline`). |

@@ -6,6 +6,7 @@
 # Usage:
 #   .\start-http.ps1                              # default port 8000, name rag-mcp-http
 #   .\start-http.ps1 -StartPort 8080              # try from 8080 upward
+#   .\start-http.ps1 -Listen 0.0.0.0              # accept other machines too (no authentication)
 #   .\start-http.ps1 -Name my-rag                 # custom container name
 #   .\start-http.ps1 -ServerName my-rag-mcp       # custom MCP server key in mcp.json
 #   .\start-http.ps1 -UpdateMcp                   # write URL into mcp.json after start
@@ -16,6 +17,7 @@
 param(
     [int]$StartPort    = 8000,
     [int]$MaxTries     = 10,
+    [string]$Listen    = "127.0.0.1",  # host address the port is published on (0.0.0.0 accepts other machines too)
     [string]$Name      = "rag-mcp-http",
     [string]$SRC       = "C:/GIT",
     [string]$ServerName = "",          # MCP key in mcp.json; empty = read from server_info.json
@@ -78,7 +80,7 @@ if ($existing -and $existing -notmatch "^Up") {
 }
 
 # --- build port mapping string separately to avoid PS parsing issues ---
-$portMap = "${port}:8000"
+$portMap = "${Listen}:${port}:8000"
 $srcMap  = "${SRC}:/projects:ro"
 
 Write-Host "[docker] Starting '$Name' on http://localhost:$port$HttpPath (image $Image, volume $DataVolume)"

@@ -8,7 +8,7 @@ the per-user config.
 Usage:
     python server.py                    # stdio transport, no re-index at startup
     python server.py --reindex          # Re-index changed files of every project in the background after startup
-    python server.py --http [--port N]  # Streamable HTTP transport
+    python server.py --http [--host H] [--port N]  # Streamable HTTP transport, on 127.0.0.1 by default
     python server.py --list-tools       # Show available tools
 """
 

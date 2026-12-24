@@ -91,6 +91,10 @@ COPY docker/entrypoint.sh /usr/local/bin/entrypoint.sh
 RUN chmod +x /usr/local/bin/entrypoint.sh
 
 VOLUME ["/app/data", "/projects"]
+# rag-mcp serve --http listens on 127.0.0.1 outside a container. Here it
+# listens on every interface, since a published port arrives on the
+# container's network interface. docker run -p decides who can connect.
+ENV MCP_HTTP_HOST=0.0.0.0
 EXPOSE 8000
 
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
