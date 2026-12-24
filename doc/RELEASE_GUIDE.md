@@ -88,6 +88,8 @@ gh workflow run ci.yml --ref <branch> -f deps=latest
 gh run watch
 ```
 
+Section 6 shows how to find the run and read its result.
+
 Or open Actions → CI → Run workflow, pick the branch and choose `latest`. When the run passes,
 push the tag:
 
@@ -151,3 +153,26 @@ time it resolves, so simply restarting the MCP connection (e.g. in Kiro's
 `--refresh`/`--refresh-package` flags are only needed for edge cases, such
 as verifying immediately after a Test PyPI + PyPI publish in quick
 succession.
+
+## 6. Running the CI suite by hand
+
+A push runs the CI suite with the `uv.lock` versions. To run it with the newest versions that pip
+and uvx users get, without a release, with the GitHub CLI (`gh`, logged in):
+
+```powershell
+gh workflow run ci.yml --ref main -f deps=latest
+gh run list --workflow ci.yml --event workflow_dispatch --limit 1
+gh run watch <run-id>
+```
+
+`gh run list` shows the id of the run that `gh workflow run` started. After the run, check the
+result of each job and the test summary:
+
+```powershell
+gh run view <run-id>
+gh run view <run-id> --log | Select-String " passed"
+```
+
+On Linux and macOS, use `grep " passed"` instead of `Select-String`. In a `latest` run, the step
+"Install locked dependencies" is skipped and "Install newest dependencies allowed by
+pyproject.toml" runs. Actions → CI → Run workflow does the same from the browser.

@@ -27,8 +27,10 @@ The names below are the defaults from `docker/defaults.env`. The summary printed
 
 1. Check that the image has the model:
    `docker run --rm --entrypoint ls rag-mcp:latest /opt/hf-cache/hub`
-2. If it does not, set `EMBED_MODEL` in both stages of the `Dockerfile`, then rebuild:
-   `docker build -t rag-mcp:latest .`
+2. If it does not, rebuild the image with the model as a build argument:
+   `docker build --build-arg EMBED_MODEL=<model id> -t rag-mcp:latest .`
+   `RERANK_MODEL` sets the reranker the same way. A new data volume then gets a `config.yaml`
+   that names these models. An existing volume keeps its `config.yaml`: edit it in step 3.
 3. Edit `embedding.model` in the volume's config:
    `docker run --rm -it -v rag-mcp-data:/app/data alpine vi /app/data/config.yaml`
 4. Reset reindex every project:

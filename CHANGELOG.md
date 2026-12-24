@@ -179,6 +179,20 @@ Changes since 1.2.1 (2026-08-13).
   from the repository's `scripts/` folder, and `discover` is now `rag-mcp discover`.
 - `setup.bat` and `setup.sh` stop with an error when the Python they find is older than 3.12.
   Before, the setup went on with it.
+- The Docker image, `setup.bat` and `setup.sh` install newer versions from `uv.lock`, among them
+  torch 2.16.0 (was 2.13.0), sentence-transformers 5.7.0 (5.6.1), transformers 5.27.1 (5.14.1),
+  huggingface-hub 2.8.0 (1.26.0) and pymupdf 2.3 (1.28.0).
+- The Docker image takes its models as build arguments:
+  `docker build --build-arg EMBED_MODEL=<id> --build-arg RERANK_MODEL=<id>`. A new data volume
+  gets a `config.yaml` that names them, and the image labels `rag-mcp.embedding-model` and
+  `rag-mcp.reranker-model` show them. The `EMBED_MODEL` and `RERANK_MODEL` environment variables
+  of the image are gone: no code read them.
+- A code change no longer copies the models into a new layer of the Docker image, and the
+  dependencies are copied again only when the builder cache no longer has them. Measured on
+  Docker Desktop: a build after a code change took 4 to 8 minutes, against about 14 before.
+- The Docker image no longer holds a second copy of the `BAAI/bge-m3` weights (2.1 GB), which
+  transformers downloaded from a conversion pull request of the model repository. `docker images`
+  shows 9.7 GB instead of 13 GB.
 
 ### Fixed
 
@@ -308,3 +322,6 @@ Changes since 1.2.1 (2026-08-13).
   again. If a checkout has `src/rag_mcp/config/config.yaml`, it holds the projects that `setup.bat`
   or `setup.sh` discovered: copy them to `config/config.yaml` or run the setup again, then delete
   the file.
+- **Dependency upgrade.** Existing indexes keep working without a reindex: with the new versions,
+  `BAAI/bge-m3` gives the same vectors (cosine similarity 1.000000 on sample texts). Rebuild the
+  Docker image to get the new versions.
