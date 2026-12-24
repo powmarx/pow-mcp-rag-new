@@ -69,14 +69,29 @@ rm -rf .release-test-venv dist build src/pow_rag_mcp.egg-info pow_rag_mcp.egg-in
 ## 3. Git commands to trigger the publish pipeline
 
 CI publishes only on a pushed tag matching `v*` (see `on.push.tags` in
-`release.yml`), so publishing is just: commit the version bump, then push a
-matching tag.
+`release.yml`), so publishing is: commit the version bump, push it, run the CI suite with the
+newest dependencies, then push a matching tag.
 
 ```powershell
 git add pyproject.toml config/server_info.json src/rag_mcp/data/server_info.json CHANGELOG.md
 git commit -m "chore: bump version to X.Y.Z"
 git push origin <branch>
+```
 
+Before tagging, run the CI suite on that commit with the newest dependency versions that pip and
+uvx users get. The push runs the CI suite with the `uv.lock` versions. The release runs the
+newest versions too (`test-latest`), but a failure there stops the release after the tag is
+pushed. With the GitHub CLI (`gh`, logged in):
+
+```powershell
+gh workflow run ci.yml --ref <branch> -f deps=latest
+gh run watch
+```
+
+Or open Actions → CI → Run workflow, pick the branch and choose `latest`. When the run passes,
+push the tag:
+
+```powershell
 git tag vX.Y.Z
 git push origin vX.Y.Z
 ```

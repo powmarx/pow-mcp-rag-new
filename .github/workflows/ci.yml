@@ -3,7 +3,16 @@ name: CI
 on:
   push:
     branches: ['**']
+  # Run by hand from the Actions tab or with gh workflow run ci.yml -f deps=latest.
   workflow_dispatch:
+    inputs:
+      deps:
+        description: >-
+          locked: versions from uv.lock (what the Docker image installs).
+          latest: newest versions allowed by pyproject.toml (what pip and uvx users get).
+        type: choice
+        options: [locked, latest]
+        default: locked
   workflow_call:
     inputs:
       deps:
