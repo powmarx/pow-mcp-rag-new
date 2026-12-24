@@ -203,6 +203,38 @@ def test_the_server_sees_a_project_another_process_added(workspace, capsys):
     assert "reloaded" not in capsys.readouterr().err
 
 
+def test_the_reload_runs_after_a_tool_call_that_never_finished(workspace):
+    """A ToolCall created outside guard_tool and never finished leaves
+    _current_call set. The next tool still checks config.yaml."""
+    cfg = workspace / "config.yaml"
+    ctx = _ctx(ConfigLoader(cfg))
+    helpers.set_before_tool(ctx.refresh_config)
+    names = _project_names_tool(ctx)
+    token = helpers._current_call.set(ToolCall("unfinished", {}))
+    try:
+        ConfigLoader(cfg).update(put_project(_project(workspace, "beta")))
+        assert names() == "alpha,beta"
+    finally:
+        helpers._current_call.reset(token)
+
+
+def test_a_nested_tool_does_not_check_again():
+    checks = []
+    helpers.set_before_tool(lambda: checks.append(1))
+
+    @guard_tool
+    def inner() -> str:
+        return ToolCall("inner", {}).ok(0, "inner")
+
+    @guard_tool
+    def outer() -> str:
+        call = ToolCall("outer", {})
+        return call.ok(0, inner())
+
+    assert outer() == "inner"
+    assert checks == [1]
+
+
 def test_concurrent_tool_threads_keep_every_change_and_the_last_list(workspace):
     """Server tools run in worker threads: each writes from the file, and the
     project list in memory ends as the file."""

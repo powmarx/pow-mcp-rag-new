@@ -149,6 +149,12 @@ class ToolCall:
 _before_tool: Callable[[], None] | None = None
 
 
+# How many guard_tool wrappers are running in this context. The hook runs at
+# depth 0 only. A counter of its own, because a ToolCall that never finished
+# (one created outside guard_tool) leaves _current_call set.
+_tool_depth: contextvars.ContextVar[int] = contextvars.ContextVar("rag_mcp_tool_depth", default=0)
+
+
 def set_before_tool(hook: Callable[[], None] | None) -> None:
     global _before_tool
     _before_tool = hook
@@ -181,8 +187,10 @@ def guard_tool(fn):
     @functools.wraps(fn)
     def wrapper(*args: Any, **kwargs: Any):
         before = _current_call.get()
-        if before is None:
+        depth = _tool_depth.get()
+        if depth == 0:
             _run_before_tool()
+        depth_token = _tool_depth.set(depth + 1)
         try:
             return fn(*args, **kwargs)
         except Exception as exc:
@@ -192,6 +200,7 @@ def guard_tool(fn):
             raise
         finally:
             _current_call.set(before)
+            _tool_depth.reset(depth_token)
 
     return wrapper
 
