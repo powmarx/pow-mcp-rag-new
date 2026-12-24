@@ -58,6 +58,9 @@ Changes since 1.2.1 (2026-08-13).
   project in the background after startup.
 - `RAG_INDEX_COMMAND`: the start of the indexer command that messages show, for example
   `uvx --from pow-rag-mcp rag-mcp index`. The setup scripts write it into the MCP client entry.
+- `doc/TROUBLESHOOTING.md`, "Several MCP clients on one index": the limits of several servers on
+  one local index and how to count the running servers.
+  `doc/specifications/shared-store/future-options.md` describes the migration to a Chroma server.
 - `clear_project_index` also deletes the index of a removed project, and an index whose project is
   no longer in `config.yaml`.
 
@@ -167,6 +170,9 @@ Changes since 1.2.1 (2026-08-13).
   `rag-mcp index`, `rag-mcp serve` and `rag-mcp serve --http`. The `mcp.json` entries that the
   setup scripts write have no `--no-reindex` and set `RAG_INDEX_COMMAND`.
 - `rag-mcp index --help` works without a config file.
+- A running server reloads the project list from `config.yaml` before a tool call when the file
+  changed, so it sees the projects that the indexer or another server added or removed. A change
+  of model or storage is not applied: the server writes a line on stderr that asks for a restart.
 
 ### Fixed
 
@@ -217,6 +223,11 @@ Changes since 1.2.1 (2026-08-13).
 - `scripts/diagnose_chromadb.py` told repository checkouts to reset with `rag-mcp index`, which
   reads the per-user config.
 - `DOCKER_GUIDE.md` listed a `--lock-timeout` server flag that does not exist.
+- Two processes that changed `config.yaml` at about the same time (the server and the indexer, or
+  two servers) could lose a change, because each one wrote the whole file from the copy it had
+  read earlier. Every change now reads the file, applies the change and replaces the file
+  atomically, under the lock file `config.yaml.lock`. A process waits up to 10 seconds for the
+  lock and takes over a lock file older than 30 seconds. A write that fails leaves the old file.
 
 ### Upgrade notes
 

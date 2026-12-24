@@ -65,9 +65,36 @@ If it prints the tool list and exits cleanly, the server is healthy.
 
 ## Stale search results after re-indexing
 
-If Kiro returns outdated results after running the indexer, reconnect the MCP server from the
-MCP panel in Kiro (no restart needed). The server reads the volume live and picks up index
-changes immediately on reconnect.
+ChromaDB is thread-safe but not process-safe. When the indexer (`rag-mcp index` or
+`python indexer.py`) writes to the index, a server that is already running keeps searching the
+vectors it loaded: new chunks are missing from the `search_*` results and deleted chunks can still
+appear, although `list_projects` and `list_files` can already show the new counts. Reconnect the
+MCP server from the MCP panel in Kiro after every index run: the reconnect starts a new server
+process, and Kiro does not need a restart. A server started with `--reindex` sees its own
+writes, but the other servers on the index do not.
+
+## Several MCP clients on one index
+
+Each MCP client window starts its own server. Two servers on one index do not see each other's
+writes in their searches, and the Chroma Cookbook advises against several processes writing to
+one local index (see also the next section). Until the index runs as a Chroma server (see
+[the migration plan](specifications/shared-store/future-options.md)):
+
+- Keep one server per index. An entry in the user-level `~/.kiro/settings/mcp.json` starts in
+  every Kiro window, and disabling it in one window's MCP panel disables it in all of them. Put
+  the `rag-mcp` entry in the workspace `.kiro/settings/mcp.json` of one project instead, so it
+  starts only where that project is open, and do not open that project in two windows.
+- Do not run the indexer while a server writes, and do not run two indexers at once. The tools
+  that write are `add_project`, `add_file`, `add_folder`, `add_pattern`, `index_log_file`,
+  `remove_file_from_index` and `clear_project_index`, and `search_logs` once per older log
+  collection, when it adds the time fields.
+- Reconnect the server after each index run.
+- To count the servers on Windows, run
+  `Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match '(^|[\\/ ])server\.py|rag-mcp(\.exe)?"? serve' }`.
+  A server started from a virtual environment shows twice, once for the launcher in `Scripts\`
+  and once for the interpreter it starts. On Linux, use
+  `pgrep -af '(^|[/ ])server\.py|rag-mcp serve'`. For Docker, use
+  `docker ps --filter ancestor=rag-mcp:latest`.
 
 ## Two indexer containers running at the same time
 
