@@ -32,6 +32,9 @@ from rag_mcp.tools.search_diagnostics import (
 
 _ctx: ToolContext | None = None
 
+# Lines index_log_file parses, embeds and stores at a time.
+LOG_BATCH_LINES = 10_000
+
 # --- Allowed severity levels for search_logs ---
 _VALID_SEVERITIES = {"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"}
 
@@ -135,14 +138,18 @@ def _process_log_batch(
     parsed_from: str | None,
     parsed_to: str | None,
     global_chunk_offset: int,
+    line_offset: int = 0,
 ) -> tuple[int, int]:
     """Process a batch of log lines through the full pipeline: parse → filter → transform → group → embed → store.
+
+    ``line_offset`` is the number of lines of the file before this batch, so
+    line numbers (and the chunk ids ``<file>::line_<n>``) are those of the file.
 
     Returns:
         Tuple of (chunks_stored, events_count) for this batch.
     """
     batch_content = "\n".join(batch_lines)
-    events = log_parser.parse(batch_content)
+    events = log_parser.parse(batch_content, start_offset=line_offset)
 
     if not events:
         return 0, 0
@@ -635,13 +642,15 @@ def _index_log_file_sync(
         if rejection is not None:
             return call.error(rejection)
 
-        BATCH_LINES = 10_000  # Parse 10k lines at a time
+        BATCH_LINES = LOG_BATCH_LINES
         file_size_bytes = filepath.stat().st_size
         estimated_total_lines = file_size_bytes // 65  # ~65 bytes per line average
         file_chunks = 0
         file_events = 0
         batch_num = 0
         global_chunk_idx = 0
+        # Lines of the file in the batches already parsed (start_offset of the next one).
+        lines_done = 0
 
         try:
             with open(filepath, "r", encoding="utf-8", errors="replace") as fh:
@@ -678,10 +687,12 @@ def _index_log_file_sync(
                             batch_lines, log_parser, content_transform, event_grouper,
                             _ctx.embedding_gen, collection, relative_path, source,
                             project, parsed_from, parsed_to, global_chunk_idx,
+                            line_offset=lines_done,
                         )
                         file_chunks += result[0]
                         file_events += result[1]
                         global_chunk_idx += result[0]
+                        lines_done += len(batch_lines)
                         batch_lines = []
                         # Log progress every 10 batches (every ~100k lines)
                         if batch_num % 10 == 0 or batch_num == 1:
@@ -699,6 +710,7 @@ def _index_log_file_sync(
                         batch_lines, log_parser, content_transform, event_grouper,
                         _ctx.embedding_gen, collection, relative_path, source,
                         project, parsed_from, parsed_to, global_chunk_idx,
+                        line_offset=lines_done,
                     )
                     file_chunks += result[0]
                     file_events += result[1]

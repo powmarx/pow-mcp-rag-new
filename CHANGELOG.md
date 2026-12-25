@@ -273,6 +273,10 @@ Changes since 1.2.1 (2026-08-13).
   re-index its Markdown and text files were labeled `source`: `search_specs` left them out and
   `search_code` returned them. `add_pattern` and `--add-pattern` labeled each file by its
   extension when it was added and with the pattern's type after a re-index.
+- Since 1.2.1 or earlier, `index_log_file` kept only the last batch of 10,000 lines of a log file.
+  Each batch numbered its lines from 1, so its chunk ids (`<file>::line_<n>`) replaced the chunks
+  of the batch before, and `line_start` and `line_end` were wrong. The answer still counted every
+  chunk.
 
 ### Security
 
@@ -341,3 +345,5 @@ Changes since 1.2.1 (2026-08-13).
 - **Folders added with `add_folder`.** Their patterns in `config.yaml` have `type: source`. Change
   it to `type: auto`, then run `rag-mcp index --reset --project <name>`: unchanged files are not
   re-indexed, so the types of their chunks change only with `--reset`.
+- **Logs indexed with `index_log_file`.** Files over 10,000 lines kept only their last 10,000
+  lines. Run `index_log_file` again for each of them: the new chunks replace the wrong ones.
