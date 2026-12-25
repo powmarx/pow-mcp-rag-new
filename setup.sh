@@ -72,31 +72,8 @@ if [ -d "$HOME/.kiro" ]; then
 
     # Merge project-rag into existing mcp.json (preserves other servers)
     "$SCRIPT_DIR/.venv/bin/python" "$SCRIPT_DIR/scripts/setup_mcp_config.py" "$SCRIPT_DIR/.venv/bin/python" "$SCRIPT_DIR/server.py"
-
-    echo ""
-    echo "[bonus] Installing Re-index RAG hook..."
-    mkdir -p "$SCRIPT_DIR/.kiro/hooks"
-
-    cat > "$SCRIPT_DIR/.kiro/hooks/re-index-rag.kiro.hook" << EOF
-{
-  "version": "1.0.0",
-  "enabled": true,
-  "name": "Re-index RAG",
-  "description": "Re-indexes all configured projects in the RAG MCP server.",
-  "when": {
-    "type": "userTriggered"
-  },
-  "then": {
-    "type": "runCommand",
-    "command": "$SCRIPT_DIR/.venv/bin/python $SCRIPT_DIR/indexer.py",
-    "timeout": 0
-  }
-}
-EOF
-
-    echo "  Installed: .kiro/hooks/re-index-rag.kiro.hook"
 else
-    echo "[skip] Kiro not detected (~/.kiro not found), skipping MCP config and hook installation."
+    echo "[skip] Kiro not detected (~/.kiro not found), skipping MCP config."
     echo "       Install Kiro and re-run setup.sh to enable IDE integration."
 fi
 

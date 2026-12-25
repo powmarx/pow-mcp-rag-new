@@ -201,9 +201,10 @@ Changes since 1.2.1 (2026-08-13).
   `add_folder` and `--add-folder` save `auto`, and `auto` is the default type of `add_pattern` and
   `--add-pattern`. A type given explicitly applies to every file of the pattern, when it is added
   and when it is re-indexed.
-- The "Re-index RAG" hook that `setup.bat` and `setup.sh` write has no timeout (`"timeout": 0`).
-  Its 300 seconds were less than a full index of one mid-size repository (478 s measured with
-  `BAAI/bge-small-en-v1.5`), so a first index or a reset from the hook was cut.
+- `setup.bat` and `setup.sh` no longer write the "Re-index RAG" Kiro hook. They wrote it in the
+  format of Kiro 0.x (`.kiro/hooks/re-index-rag.kiro.hook`), into the checkout, so a current Kiro
+  with another folder open may not show it, and its 300-second timeout was less than a full index
+  (478 s measured for one repository). Run the indexer from a terminal instead.
 
 ### Fixed
 
@@ -350,5 +351,5 @@ Changes since 1.2.1 (2026-08-13).
   re-indexed, so the types of their chunks change only with `--reset`.
 - **Logs indexed with `index_log_file`.** Files over 10,000 lines kept only their last 10,000
   lines. Run `index_log_file` again for each of them: the new chunks replace the wrong ones.
-- **Re-index hook.** A hook written by an earlier setup keeps `"timeout": 300`. Set it to `0` in
-  `.kiro/hooks/re-index-rag.kiro.hook`, or run the setup again.
+- **Re-index hook.** A hook written by an earlier setup stays in
+  `.kiro/hooks/re-index-rag.kiro.hook` of the checkout. Delete it.

@@ -84,12 +84,14 @@ def test_the_last_step_lists_the_tools(name):
 
 
 @pytest.mark.parametrize("name", ["setup.bat", "setup.sh"])
-def test_the_reindex_hook_has_no_timeout(name):
-    """A full index takes longer than any fixed limit (478 s measured for one
-    repository): "timeout": 0 turns the Kiro hook limit off."""
+def test_the_setups_write_no_kiro_hook(name):
+    """The Re-index RAG hook was in the Kiro 0.x format, inside the checkout,
+    with a 300 s timeout shorter than a full index: the setups no longer
+    write it."""
     text = _text(name)
-    assert '"timeout": 0' in text
-    assert '"timeout": 300' not in text
+    for needle in ("kiro.hook", ".kiro/hooks", ".kiro\\hooks", "Re-index RAG"):
+        assert needle not in text, needle
+    assert "skipping MCP config." in text
 
 
 # ---------------------------------------------------------------------------

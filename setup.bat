@@ -81,31 +81,8 @@ if exist "%USERPROFILE%\.kiro" (
 
     REM Merge project-rag into existing mcp.json (preserves other servers)
     "%~dp0.venv\Scripts\python.exe" "%~dp0scripts\setup_mcp_config.py" "%REPO_FWD%/.venv/Scripts/python.exe" "%REPO_FWD%/server.py"
-
-    echo.
-    echo [bonus] Installing Re-index RAG hook...
-    if not exist "%~dp0.kiro\hooks" mkdir "%~dp0.kiro\hooks"
-
-    (
-    echo {
-    echo   "version": "1.0.0",
-    echo   "enabled": true,
-    echo   "name": "Re-index RAG",
-    echo   "description": "Re-indexes all configured projects in the RAG MCP server.",
-    echo   "when": {
-    echo     "type": "userTriggered"
-    echo   },
-    echo   "then": {
-    echo     "type": "runCommand",
-    echo     "command": "%REPO_FWD%/.venv/Scripts/python.exe %REPO_FWD%/indexer.py",
-    echo     "timeout": 0
-    echo   }
-    echo }
-    ) > "%~dp0.kiro\hooks\re-index-rag.kiro.hook"
-
-    echo   Installed: .kiro\hooks\re-index-rag.kiro.hook
 ) else (
-    echo [skip] Kiro not detected (~/.kiro not found), skipping MCP config and hook installation.
+    echo [skip] Kiro not detected ^(~/.kiro not found^), skipping MCP config.
     echo        Install Kiro and re-run setup.bat to enable IDE integration.
 )
 

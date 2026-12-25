@@ -155,10 +155,10 @@ Key tools for log analysis:
 - `search_logs(query?, severity?, time_range_start?, ...)` — Search indexed log events with rich filtering
 
 
-### Re-index from Kiro
+### Re-index
 
-A "Re-index RAG" hook is available in the Agent Hooks panel. Click it to refresh the index
-after making changes — no terminal needed.
+Run the reindex command that the setup summary prints (`docker run ... rag-mcp:latest rag-mcp index`),
+then reconnect the MCP server from the MCP panel in Kiro.
 
 ## HTTP Server (for Odysseus or any HTTP MCP client)
 

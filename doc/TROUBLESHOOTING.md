@@ -130,7 +130,7 @@ Then rebuild: `docker build -t rag-mcp:latest .`
 
 ## `--project <NAME>` silently does nothing
 
-**Symptom:** `indexer.py --project <NAME>` (or the "single project" reindex hook) exits
+**Symptom:** `indexer.py --project <NAME>` exits
 successfully but the project isn't actually reindexed.
 
 **Cause:** The project name doesn't exactly match a project inside the `rag-mcp-data` volume.

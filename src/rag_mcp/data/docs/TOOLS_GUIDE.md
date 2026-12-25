@@ -453,7 +453,7 @@ vector-search order. Every skipped failure is also a `search_degraded` event (se
 - **Be specific:** "How does CmdDispense handle full rejection cassettes?" works better than "dispense"
 - **Use project names:** "Search the project A project for..." narrows results and is faster
 - **Combine tools:** The AI often uses multiple tools — e.g., search_specs to understand the requirement, then search_code to find the implementation
-- **Re-index after changes:** Click "Re-index RAG" in Agent Hooks, or the index updates automatically when Kiro restarts
+- **Re-index after changes:** Run the indexer (`rag-mcp index`, `python indexer.py` in a checkout, or the `docker run` command of the setup summary), then reconnect the MCP server from the MCP panel. The server does not re-index at startup unless it runs with `--reindex`.
 - **Hex codes:** Always search the base pattern (first 6 chars) for device wildcard codes
 
 ## Project Names
