@@ -7,6 +7,8 @@ git tags and history.
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-12-25
+
 Changes since 1.2.1 (2026-08-13).
 
 ### Added
