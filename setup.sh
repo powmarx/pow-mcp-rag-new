@@ -89,7 +89,7 @@ if [ -d "$HOME/.kiro" ]; then
   "then": {
     "type": "runCommand",
     "command": "$SCRIPT_DIR/.venv/bin/python $SCRIPT_DIR/indexer.py",
-    "timeout": 300
+    "timeout": 0
   }
 }
 EOF

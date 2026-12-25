@@ -98,7 +98,7 @@ if exist "%USERPROFILE%\.kiro" (
     echo   "then": {
     echo     "type": "runCommand",
     echo     "command": "%REPO_FWD%/.venv/Scripts/python.exe %REPO_FWD%/indexer.py",
-    echo     "timeout": 300
+    echo     "timeout": 0
     echo   }
     echo }
     ) > "%~dp0.kiro\hooks\re-index-rag.kiro.hook"

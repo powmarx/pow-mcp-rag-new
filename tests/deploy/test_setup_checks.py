@@ -83,6 +83,15 @@ def test_the_last_step_lists_the_tools(name):
     assert "[WARN] The server did not start. The error is above." in text
 
 
+@pytest.mark.parametrize("name", ["setup.bat", "setup.sh"])
+def test_the_reindex_hook_has_no_timeout(name):
+    """A full index takes longer than any fixed limit (478 s measured for one
+    repository): "timeout": 0 turns the Kiro hook limit off."""
+    text = _text(name)
+    assert '"timeout": 0' in text
+    assert '"timeout": 300' not in text
+
+
 # ---------------------------------------------------------------------------
 # RAG_INDEX_COMMAND of the Docker indexing step
 # ---------------------------------------------------------------------------
