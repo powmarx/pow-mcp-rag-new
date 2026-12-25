@@ -583,7 +583,8 @@ def _add_pattern_sync(
         }
         try:
             _ctx.store.upsert_chunks(
-                collection, content.relative_path, chunk_texts, embeddings, metadata_base
+                collection, content.relative_path, chunk_texts, embeddings, metadata_base,
+                chunk_metadatas(chunks, content.relative_path),
             )
         except Exception as e:
             rejection = write_rejection(_ctx.store, collection, e)

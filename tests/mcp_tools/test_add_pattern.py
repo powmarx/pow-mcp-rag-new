@@ -216,6 +216,25 @@ class TestAddPatternDuplicate:
         loader.update.assert_not_called()
 
 
+class TestAddPatternBreadcrumbs:
+
+    def test_markdown_chunks_get_their_section_breadcrumb(self, tmp_path):
+        """Like add_file, add_folder and the indexer: every chunk has the
+        breadcrumb key, and Markdown chunks name their heading path."""
+        (tmp_path / "guide.md").write_text("# Install\n\n## Quick Start\n\n" + "Run the setup.\n" * 30)
+        ctx, _, _ = _make_ctx(tmp_path)
+        import rag_mcp.tools.management as mgmt
+        mgmt._ctx = ctx
+
+        mgmt._add_pattern_sync("test_proj", "*.md", type="documentation")
+
+        (call,) = ctx.store.upsert_chunks.call_args_list
+        chunk_texts, per_chunk = call.args[2], call.args[5]
+        assert len(per_chunk) == len(chunk_texts)
+        assert all("breadcrumb" in meta for meta in per_chunk)
+        assert any(meta["breadcrumb"] == "Install > Quick Start" for meta in per_chunk)
+
+
 def _default_projects(tmp_path):
     """Setup factory: use `_make_ctx`'s own default single `test_proj` project."""
     return None

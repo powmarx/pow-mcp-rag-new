@@ -260,6 +260,7 @@ Changes since 1.2.1 (2026-08-13).
 - The indexing step of `setup-docker.bat` and `setup-docker.sh` showed the indexer command in its
   messages with the default image and data volume and a `<projects folder>` placeholder. It now
   shows the command of the setup run, like the MCP entry.
+- `add_pattern` did not write the `Section:` breadcrumbs.
 
 ### Security
 
