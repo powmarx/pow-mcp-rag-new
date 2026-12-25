@@ -274,7 +274,11 @@ path the chunk belongs to (e.g. `Section: Install > Quick Start`).
 **Tips:**
 - Use `time_from`/`time_to` for large files — a 576 MB file with a 1-hour window takes seconds
 - Without a time window, a 576 MB file takes ~15-60 minutes depending on CPU speed
-- **The tool blocks the MCP server while running** — no other tool calls are processed until it finishes
+- **The call runs until the whole file is indexed.** The server still answers other tool calls,
+  but the chat that called it waits for the result, and cancelling the call in the client does not
+  stop the indexing. To stop it, reconnect the MCP server from the MCP panel, which restarts the
+  server process. The chunks stored so far are kept, and running the tool again indexes the rest
+  without duplicates.
 - To stop a running `index_log_file`, restart the MCP server (stored chunks are preserved)
 - You can call this tool multiple times with different time windows — all chunks coexist
 - If interrupted (server restart), just call again — progress is preserved (deterministic IDs)
