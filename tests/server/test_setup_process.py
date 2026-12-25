@@ -230,8 +230,10 @@ def test_embedding_lock_allows_sequential_access():
 # =============================================================================
 
 
-async def test_no_reindex_flag_skips_reindex(server_subprocess_env):
+async def test_no_reindex_flag_skips_reindex(server_subprocess_env, startup_limit):
     """Server with --no-reindex should start faster (no file scanning)."""
+    import anyio
+    import pytest
     from mcp import ClientSession, StdioServerParameters
     from mcp.client.stdio import stdio_client
 
@@ -245,13 +247,20 @@ async def test_no_reindex_flag_skips_reindex(server_subprocess_env):
     start = time.time()
     async with stdio_client(server_params) as (read_stream, write_stream):
         async with ClientSession(read_stream, write_stream) as session:
-            await session.initialize()
+            # The model is loaded before the event loop starts, so the answer
+            # comes after the imports and the model load
+            # (conftest.STARTUP_LIMIT_SECONDS).
+            try:
+                with anyio.fail_after(startup_limit):
+                    await session.initialize()
+            except TimeoutError:
+                pytest.fail(
+                    f"The server did not answer initialize within {startup_limit:.0f} s "
+                    f"(hung, or slower than the limit)"
+                )
             elapsed = time.time() - start
 
-    # With --no-reindex the model is loaded before the event loop starts, so
-    # startup is dominated by the model load. Same limit as test_mcp_connection.py.
-    assert elapsed < 60, f"Startup took {elapsed:.1f}s, expected < 60s"
-    print(f"  PASS: --no-reindex startup in {elapsed:.1f}s (limit: 60s)")
+    print(f"  PASS: --no-reindex startup in {elapsed:.1f}s (limit: {startup_limit:.0f}s)")
 
 
 async def test_server_responds_during_reindex(server_subprocess_env):

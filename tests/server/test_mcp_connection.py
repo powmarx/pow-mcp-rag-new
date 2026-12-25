@@ -14,6 +14,7 @@ import time
 import uuid
 from pathlib import Path
 
+import anyio
 import pytest
 
 SCRIPT_DIR = Path(__file__).parent.parent.parent
@@ -30,7 +31,7 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
 
-async def test_mcp_server_full_integration(tmp_path, server_subprocess_env):
+async def test_mcp_server_full_integration(tmp_path, server_subprocess_env, startup_limit):
     """Full MCP server integration test using a single server process.
 
     Starts one server subprocess and verifies: startup, handshake, tool listing,
@@ -54,11 +55,17 @@ async def test_mcp_server_full_integration(tmp_path, server_subprocess_env):
     start = time.time()
     async with stdio_client(server_params) as (read_stream, write_stream):
         async with ClientSession(read_stream, write_stream) as session:
-            init_result = await session.initialize()
+            # --- 1. Server starts and initializes (conftest.STARTUP_LIMIT_SECONDS) ---
+            try:
+                with anyio.fail_after(startup_limit):
+                    init_result = await session.initialize()
+            except TimeoutError:
+                pytest.fail(
+                    f"The server did not answer initialize within {startup_limit:.0f} s "
+                    f"(hung, or slower than the limit)"
+                )
             startup_time = time.time() - start
-
-            # --- 1. Server starts and initializes ---
-            assert startup_time < 60, f"Server took {startup_time:.1f}s to initialize (limit: 60s)"
+            print(f"  startup: {startup_time:.1f}s (limit: {startup_limit:.0f}s)")
 
             # --- 2. Server info ---
             assert init_result.serverInfo is not None, "Missing serverInfo"
