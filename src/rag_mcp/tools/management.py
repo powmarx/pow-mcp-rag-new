@@ -13,8 +13,8 @@ from rag_mcp.config_loader import (
     put_project,
     set_project_removed,
 )
+from rag_mcp.source_scanner import AUTO_TYPE, file_type_for
 from rag_mcp.tools.helpers import (
-    FILE_TYPE_MAP,
     ToolCall,
     guard_tool,
     removed_project_text,
@@ -246,8 +246,7 @@ def _add_file_sync(file_path: str, project: str) -> str:
     embeddings = _ctx.embedding_gen.encode(chunk_texts)
 
     # Determine file type from extension
-    ext = target.suffix.lower()
-    file_type = FILE_TYPE_MAP.get(ext, "source")
+    file_type = file_type_for(target, _ctx.config)
 
     # Delete existing chunks for this file (if re-adding)
     _ctx.store.delete_file_chunks(collection, relative_str)
@@ -387,8 +386,7 @@ def _add_folder_sync(folder_path: str, project: str, pattern: str = "**/*") -> s
         chunk_texts = [c.content for c in chunks]
         embeddings = _ctx.embedding_gen.encode(chunk_texts)
 
-        ext = filepath.suffix.lower()
-        file_type = FILE_TYPE_MAP.get(ext, "source")
+        file_type = file_type_for(filepath, _ctx.config)
 
         _ctx.store.delete_file_chunks(collection, content.relative_path)
 
@@ -418,7 +416,7 @@ def _add_folder_sync(folder_path: str, project: str, pattern: str = "**/*") -> s
     if config_pattern not in existing_patterns:
         _ctx.loader.update(append_source(project, SourcePattern(
             pattern=config_pattern,
-            type="source",
+            type=AUTO_TYPE,
             description=f"Manually added folder: {relative_dir_str}",
         )), into=_ctx.config)
 
@@ -437,7 +435,7 @@ def _add_folder_sync(folder_path: str, project: str, pattern: str = "**/*") -> s
 async def add_pattern(
     project: str,
     pattern: str,
-    type: str = "documentation",
+    type: str = AUTO_TYPE,
     description: str = "",
 ) -> str:
     """
@@ -450,7 +448,8 @@ async def add_pattern(
     Args:
         project: Project name to add the pattern to (must already exist)
         pattern: Glob pattern relative to project base_path (e.g., "doc/specifications/**/*.md")
-        type: File type classification — one of: source, header, documentation, config (default: documentation)
+        type: File type — auto (default: each file gets the type of its extension), or one of
+            source, header, documentation, config, which then applies to every file of the pattern
         description: Optional human-readable description for this source entry
 
     Returns:
@@ -467,7 +466,7 @@ async def add_pattern(
 def _add_pattern_sync(
     project: str,
     pattern: str,
-    type: str = "documentation",
+    type: str = AUTO_TYPE,
     description: str = "",
 ) -> str:
     """Synchronous implementation of add_pattern (runs in thread pool)."""
@@ -484,7 +483,7 @@ def _add_pattern_sync(
     project = project.strip()
     pattern = pattern.strip()
 
-    valid_types = {"source", "header", "documentation", "config"}
+    valid_types = {AUTO_TYPE, "source", "header", "documentation", "config"}
     if type not in valid_types:
         return call.error(f"Error: type must be one of: {', '.join(sorted(valid_types))}. Got '{type}'.")
 
@@ -569,8 +568,7 @@ def _add_pattern_sync(
         chunk_texts = [c.content for c in chunks]
         embeddings = _ctx.embedding_gen.encode(chunk_texts)
 
-        from rag_mcp.tools.helpers import FILE_TYPE_MAP
-        file_type_for_chunk = FILE_TYPE_MAP.get(filepath.suffix.lower(), type)
+        file_type_for_chunk = file_type_for(filepath, _ctx.config) if type == AUTO_TYPE else type
 
         _ctx.store.delete_file_chunks(collection, content.relative_path)
 

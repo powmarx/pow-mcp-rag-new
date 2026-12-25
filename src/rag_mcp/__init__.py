@@ -16,7 +16,6 @@ __all__ = [
     "FileContent",
     "FileReader",
     "PDFExtractor",
-    "ProjectAutoDetector",
     "ProjectConfig",
     "SourcePattern",
     "StorageConfig",

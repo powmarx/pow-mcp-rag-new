@@ -206,7 +206,7 @@ path the chunk belongs to (e.g. `Section: Install > Quick Start`).
 - "Add the tests folder to the project A project"
 - "Index the folder C:/path/to/project A/new-specs into my-project-a with pattern **/*.md"
 
-**Note:** The folder must be inside the project's `base_path`. Default pattern is `**/*` (all files).
+**Note:** The folder must be inside the project's `base_path`. Default pattern is `**/*` (all files). The pattern is saved with `type: auto`: each file gets the type of its extension (`documentation` for `.md`, `source` for `.py`, and so on), now and on every re-index.
 
 ---
 

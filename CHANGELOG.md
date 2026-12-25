@@ -35,8 +35,6 @@ Changes since 1.2.1 (2026-08-13).
   loading the embedding model.
 - Search results for `.md`, `.txt` and `.rst` files show a `Section:` line with the heading
   path of the chunk, for example `Section: Install > Quick Start`.
-- `rag-mcp index --add-project` falls back to the configured `index_extensions` when
-  auto-detection finds no source patterns.
 - `setup-docker.bat --no-cache` builds the image without the Docker build cache.
 - `doc/MODEL_CHANGE.md` (also `rag-mcp docs model-change`) describes how to change the embedding
   model for Docker, pip/uvx and repository installs, and lists what to run for each message about
@@ -193,6 +191,16 @@ Changes since 1.2.1 (2026-08-13).
 - The Docker image no longer holds a second copy of the `BAAI/bge-m3` weights (2.1 GB), which
   transformers downloaded from a conversion pull request of the model repository. `docker images`
   shows 9.7 GB instead of 13 GB.
+- `rag-mcp index --add-project` adds the same patterns as the `add_project` tool and
+  `rag-mcp discover`: one `**/*.ext` pattern per configured `index_extensions` type found under the
+  folder. It used rules of its own (`detection_rules.json`), which gave other patterns for the same
+  folder. With no such file it exits with status 1. `ProjectAutoDetector` and
+  `detection_rules.json` are removed.
+- A source pattern can have `type: auto`: each file gets the type of its extension
+  (`index_extensions` first, then `.ini`, `.json`, `.yaml` and `.yml` as `config`, else `source`).
+  `add_folder` and `--add-folder` save `auto`, and `auto` is the default type of `add_pattern` and
+  `--add-pattern`. A type given explicitly applies to every file of the pattern, when it is added
+  and when it is re-indexed.
 
 ### Fixed
 
@@ -261,6 +269,10 @@ Changes since 1.2.1 (2026-08-13).
   messages with the default image and data volume and a `<projects folder>` placeholder. It now
   shows the command of the setup run, like the MCP entry.
 - `add_pattern` did not write the `Section:` breadcrumbs.
+- A folder added with `add_folder` or `--add-folder` was saved with `type: source`, so after a
+  re-index its Markdown and text files were labeled `source`: `search_specs` left them out and
+  `search_code` returned them. `add_pattern` and `--add-pattern` labeled each file by its
+  extension when it was added and with the pattern's type after a re-index.
 
 ### Security
 
@@ -326,3 +338,6 @@ Changes since 1.2.1 (2026-08-13).
 - **Dependency upgrade.** Existing indexes keep working without a reindex: with the new versions,
   `BAAI/bge-m3` gives the same vectors (cosine similarity 1.000000 on sample texts). Rebuild the
   Docker image to get the new versions.
+- **Folders added with `add_folder`.** Their patterns in `config.yaml` have `type: source`. Change
+  it to `type: auto`, then run `rag-mcp index --reset --project <name>`: unchanged files are not
+  re-indexed, so the types of their chunks change only with `--reset`.

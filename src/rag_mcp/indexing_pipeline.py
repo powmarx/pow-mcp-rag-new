@@ -21,6 +21,7 @@ from rag_mcp.collection_stamp import StampGuardError, dimension_rejection
 from rag_mcp.config_loader import AppConfig, ProjectConfig, SourcePattern
 from rag_mcp.embedding_generator import EmbeddingGenerator
 from rag_mcp.file_reader import FileContent, FileReader
+from rag_mcp.source_scanner import AUTO_TYPE, file_type_for
 
 
 @dataclass
@@ -308,9 +309,15 @@ class IndexingPipeline:
         embeddings = self.embedding_gen.encode(chunk_texts)
 
         # Build metadata
+        # type: auto takes the type of each file from its extension.
+        file_type = (
+            file_type_for(file_content.relative_path, self.config)
+            if source.type == AUTO_TYPE
+            else source.type
+        )
         metadata_base = {
             "file_path": file_content.relative_path,
-            "file_type": source.type,
+            "file_type": file_type,
             "file_hash": file_content.file_hash,
             "project": project_name,
             "source_description": source.description,

@@ -241,17 +241,6 @@ def extract_snippet(text: str, search_term: str, context_chars: int = 200) -> st
     return snippet
 
 
-# Extension-to-type mapping (shared by add_file and add_folder)
-FILE_TYPE_MAP = {
-    ".h": "header", ".hpp": "header",
-    ".c": "source", ".cpp": "source", ".cc": "source",
-    ".py": "source", ".go": "source", ".cs": "source",
-    ".ts": "source", ".js": "source",
-    ".md": "documentation", ".txt": "documentation", ".pdf": "documentation",
-    ".ini": "config", ".json": "config", ".yaml": "config", ".yml": "config",
-}
-
-
 # ---------------------------------------------------------------------------
 # Collection stamp guard for the MCP indexing tools (spec
 # docker-deploy-hardening R2.12): a rejection is the tool's error result and

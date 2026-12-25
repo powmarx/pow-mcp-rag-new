@@ -198,7 +198,7 @@ def _seed_config(target: Path) -> None:
 def resolve_package_data_file(relative_name: str) -> Path:
     """
     Locate a bundled data file by name, e.g. "config.template.yaml" or
-    "detection_rules.json". Priority:
+    "server_info.json". Priority:
       1. Installed package data: rag_mcp/data/<relative_name>
          (works for pip/uvx installs, Docker, and any entry point — resolved
          via import, not directory-counting, so it's correct regardless of

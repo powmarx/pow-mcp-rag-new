@@ -122,7 +122,6 @@ pow-mcp-rag-new/
 ├── config/
 │   ├── config.template.yaml           # Starting config (committed; seeded on first run)
 │   ├── config.docker.example.yaml     # Reference config showing container paths
-│   ├── detection_rules.json           # Auto-detection rules for --add-project
 │   └── server_info.json               # MCP server metadata (name is the mcp.json key)
 ├── doc/
 │   ├── DOCKER_GUIDE.md                 # Full Docker setup and CLI reference
@@ -147,8 +146,7 @@ pow-mcp-rag-new/
 │       │   │                        # is what makes config seeding work for pip/uvx installs,
 │       │   │                        # since MANIFEST.in alone only affects the sdist, not the wheel.
 │       │   ├── config.template.yaml
-│       │   ├── server_info.json
-│       │   └── detection_rules.json
+│       │   └── server_info.json
 │       ├── _server.py              # Importable wrapper delegating to server.py (or inline fallback
 │       │                            # with its own --list-tools support if server.py isn't found)
 │       ├── _indexer.py             # Importable wrapper delegating to indexer.py
@@ -159,7 +157,6 @@ pow-mcp-rag-new/
 │       ├── chunker.py             # Text chunking: separators, code-fence aware, section breadcrumbs
 │       ├── embedding_generator.py # SentenceTransformer wrapper
 │       ├── chroma_store.py        # ChromaDB connection and operations
-│       ├── auto_detector.py       # Project structure auto-detection (add_project tool)
 │       ├── source_scanner.py      # Builds recursive source patterns from index_extensions
 │       ├── indexing_pipeline.py   # Orchestrates the indexing flow
 │       ├── observability.py       # Structured JSON events (tool_call with ok/error outcome,

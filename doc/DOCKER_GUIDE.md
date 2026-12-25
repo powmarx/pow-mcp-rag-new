@@ -412,12 +412,6 @@ docker compose run --rm indexer
 docker compose run --rm indexer rag-mcp index --project <NAME>
 ```
 
-### Auto-detection signals (used by `--add-project`)
+### Patterns of `--add-project`
 
-| Language / Stack | Detection signal |
-|---|---|
-| C/C++ | CMakeLists.txt, src/, include/, component/ |
-| Python | `*.py`, pyproject.toml, setup.py |
-| Go | go.mod |
-| C# | `*.csproj`, `*.sln` |
-| Node.js/TypeScript | package.json, tsconfig.json |
+`--add-project` adds one `**/*.ext` pattern per configured `index_extensions` type found under the folder, like `rag-mcp discover`.

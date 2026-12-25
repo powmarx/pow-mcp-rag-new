@@ -14,7 +14,6 @@ Run this before building the wheel:
 Files synced (must stay in sync with MANIFEST.in and pyproject.toml):
     config/config.template.yaml -> src/rag_mcp/data/config.template.yaml
     config/server_info.json     -> src/rag_mcp/data/server_info.json
-    config/detection_rules.json -> src/rag_mcp/data/detection_rules.json
 
 Docs bundled for `rag-mcp docs <name>` (useful without a repo checkout —
 setup/architecture docs like DOCKER_GUIDE.md stay repo-only):
@@ -39,7 +38,6 @@ DEST_DOCS = DEST_DATA / "docs"
 CONFIG_FILES = [
     "config.template.yaml",
     "server_info.json",
-    "detection_rules.json",
 ]
 
 DOC_FILES = [

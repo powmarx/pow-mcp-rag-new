@@ -45,7 +45,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--name", type=str, help="Project name (for --add-project)")
     parser.add_argument("--path", type=str, help="Project/folder path (for --add-project, --add-folder, or --convert-pdfs)")
     parser.add_argument("--pattern", type=str, default="**/*", help="Glob pattern (for --add-folder, relative to --path; or --add-pattern, relative to project base_path)")
-    parser.add_argument("--type", type=str, default="documentation", choices=["source", "header", "documentation", "config"], help="File type classification (for --add-pattern; default: documentation)")
+    parser.add_argument("--type", type=str, default="auto", choices=["auto", "source", "header", "documentation", "config"], help="File type for --add-pattern (default: auto, the type of each file's extension)")
     parser.add_argument("--description", type=str, default="", help="Description for the new source entry (for --add-pattern)")
     parser.add_argument("--list-projects", action="store_true", help="List indexed projects and their statistics (same output as the list_projects MCP tool)")
     return parser
@@ -269,11 +269,11 @@ def _handle_list_projects(config, loader) -> None:
 
 
 def _handle_add_project(args, config, loader, console, *, repo_root: Path | None = None) -> None:
-    """Auto-detect a project's structure and register it in config.yaml
-    (does not index). ``repo_root`` picks the command the last line suggests."""
-    from rag_mcp.auto_detector import ProjectAutoDetector
-    from rag_mcp.config_loader import ProjectConfig, SourcePattern, put_project, set_project_removed
-    from rag_mcp.source_scanner import build_index_extension_patterns
+    """Register a project in config.yaml with the same patterns as the
+    add_project tool and rag-mcp discover (source_scanner.build_source_patterns).
+    Does not index. ``repo_root`` picks the command the last line suggests."""
+    from rag_mcp.config_loader import ProjectConfig, put_project, set_project_removed
+    from rag_mcp.source_scanner import build_source_patterns
 
     if not args.name:
         console.print("[red]Error: --name is required with --add-project[/red]")
@@ -292,21 +292,19 @@ def _handle_add_project(args, config, loader, console, *, repo_root: Path | None
         console.print(f"Run [cyan]{escape(index_command('--project', args.name))}[/cyan] to index it.")
         return
 
-    console.print(f"[bold green]Auto-detecting project structure[/bold green]")
+    console.print(f"[bold green]Scanning the project folder[/bold green]")
     console.print(f"  Name: {args.name}")
     console.print(f"  Path: {project_path}\n")
 
-    detector = ProjectAutoDetector()
-    detected = detector.detect(project_path)
-    sources = [SourcePattern(pattern=d.pattern, type=d.type, description=d.description) for d in detected]
+    sources = build_source_patterns(project_path, config)
     if not sources:
         console.print(
-            "[yellow]No recognizable patterns detected. Falling back to configured index_extensions.[/yellow]"
+            f"[red]Error: No files of the configured index_extensions found in: {project_path}[/red]"
         )
-        sources = build_index_extension_patterns(config)
+        sys.exit(1)
     new_project = ProjectConfig(
         name=args.name,
-        description=f"Auto-detected project at {project_path.name}",
+        description=f"Added with --add-project: {project_path.name}",
         base_path=str(project_path).replace("\\", "/"),
         sources=sources,
     )
@@ -336,7 +334,7 @@ def _handle_add_folder(args, config, loader, console) -> None:
     from rag_mcp.config_loader import SourcePattern, append_source
     from rag_mcp.embedding_generator import EmbeddingGenerator
     from rag_mcp.file_reader import FileReader
-    from rag_mcp.tools.helpers import FILE_TYPE_MAP
+    from rag_mcp.source_scanner import AUTO_TYPE, file_type_for
 
     if not args.project:
         console.print("[red]Error: --project is required with --add-folder (target project name)[/red]")
@@ -403,7 +401,7 @@ def _handle_add_folder(args, config, loader, console) -> None:
             continue
         chunk_texts = [c.content for c in chunks]
         embeddings = embedding_gen.encode(chunk_texts)
-        file_type = FILE_TYPE_MAP.get(filepath.suffix.lower(), "source")
+        file_type = file_type_for(filepath, config)
 
         store.delete_file_chunks(collection, content.relative_path)
         metadata_base = {
@@ -429,7 +427,7 @@ def _handle_add_folder(args, config, loader, console) -> None:
     if config_pattern not in existing_patterns:
         loader.update(append_source(args.project, SourcePattern(
             pattern=config_pattern,
-            type="source",
+            type=AUTO_TYPE,
             description=f"Manually added folder: {relative_dir_str}",
         )), into=config)
 
@@ -451,7 +449,7 @@ def _handle_add_pattern(args, config, loader, console) -> None:
     from rag_mcp.config_loader import SourcePattern, append_source
     from rag_mcp.embedding_generator import EmbeddingGenerator
     from rag_mcp.file_reader import FileReader
-    from rag_mcp.tools.helpers import FILE_TYPE_MAP
+    from rag_mcp.source_scanner import AUTO_TYPE, file_type_for
 
     if not args.project:
         console.print("[red]Error: --project is required with --add-pattern (target project name)[/red]")
@@ -517,7 +515,7 @@ def _handle_add_pattern(args, config, loader, console) -> None:
             continue
         chunk_texts = [c.content for c in chunks]
         embeddings = embedding_gen.encode(chunk_texts)
-        file_type = FILE_TYPE_MAP.get(filepath.suffix.lower(), args.type)
+        file_type = file_type_for(filepath, config) if args.type == AUTO_TYPE else args.type
 
         store.delete_file_chunks(collection, content.relative_path)
         metadata_base = {
